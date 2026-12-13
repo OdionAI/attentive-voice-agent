@@ -88,6 +88,7 @@ public final class AttentiveCall: ObservableObject {
 
     private let provider: (any CallCredentialProvider)?
     private var sdkClient: SDKClient?
+    private var configurationRequest: UUID?
     private let allowInsecure: Bool
     private let makeTransport: () -> any CallTransport
     private let microphonePermission: () async -> Bool
@@ -143,8 +144,11 @@ public final class AttentiveCall: ObservableObject {
     /// Refresh dashboard display settings without requesting microphone access or starting a call.
     public func loadConfiguration() async throws {
         guard let sdkClient else { throw CallError.invalidRequest }
+        let request = UUID()
+        configurationRequest = request
         let value = try await sdkClient.configuration()
         try Task.checkCancellation()
+        guard configurationRequest == request else { throw CancellationError() }
         configuration = value
     }
 
@@ -152,8 +156,12 @@ public final class AttentiveCall: ObservableObject {
     public func start(callerToken: String? = nil, microphoneEnabled: Bool = true) async throws {
         guard let sdkClient else { throw CallError.invalidRequest }
         try sdkClient.validate()
-        try await connect(microphoneEnabled: microphoneEnabled) {
-            try await sdkClient.credentials(callerToken: callerToken)
+        try await connect(microphoneEnabled: microphoneEnabled) { [self] in
+            // A preview can outlive a dashboard edit. Refresh before requesting a billable room.
+            try await loadConfiguration()
+            if configuration?.callerRequired == true && callerToken == nil { throw CallError.callerRequired }
+            try Task.checkCancellation()
+            return try await sdkClient.credentials(callerToken: callerToken)
         }
     }
 
@@ -191,8 +199,9 @@ public final class AttentiveCall: ObservableObject {
          microphonePermission: @escaping () async -> Bool, agentTimeout: Duration = .seconds(30),
          audioInput: AttentiveAudioInputConfiguration = .standard,
          passkeys: AttentivePasskeyConfiguration = .disabled,
-         passkeyAuthorizer: (any PasskeyAuthorizing)? = nil) {
+         passkeyAuthorizer: (any PasskeyAuthorizing)? = nil, sdkClient: SDKClient? = nil) {
         self.provider = provider
+        self.sdkClient = sdkClient
         self.allowInsecure = allowInsecure
         self.makeTransport = makeTransport
         self.microphonePermission = microphonePermission

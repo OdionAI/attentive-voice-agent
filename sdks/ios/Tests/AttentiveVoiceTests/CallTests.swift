@@ -291,7 +291,7 @@ private final class CallPasskeyAuthorizerStub: PasskeyAuthorizing {
 }
 
 @MainActor
-private final class MockTransport: CallTransport {
+final class MockTransport: CallTransport {
     var onEvent: ((CallEvent) -> Void)?
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)?
     var privateMessages: [Data] = []

@@ -102,7 +102,6 @@ public struct AttentiveAgentView: View {
                     enrollment: nil, microphoneOnStart: microphoneOnStart, onSettings: nil,
                     startsAutomatically: startsAutomatically,
                     startCall: {
-                        if metadata.callerRequired && callerToken == nil { throw CallError.callerRequired }
                         let token = try await callerToken?()
                         try Task.checkCancellation()
                         try await call.start(callerToken: token, microphoneEnabled: microphoneOnStart)

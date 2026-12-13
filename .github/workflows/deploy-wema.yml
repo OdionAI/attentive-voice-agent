@@ -35,9 +35,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Test the device approval and feedback bridge
         run: |
-          python -m pip install httpx
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
           python -m unittest discover -s tests -p 'test_wema*.py'
           python -m unittest discover -s latency_lab/tests -p 'test_passkey.py'
       - name: Configure pinned Lagos route

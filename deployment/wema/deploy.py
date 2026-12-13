@@ -15,6 +15,8 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from deployment.wema.overlay import patch_main, patch_waiting_main, patch_inactivity, patch_caller_context
 
+from deployment.wema.speech_overlay import configure as configure_speech
+
 NAME = 'wema-main'
 
 
@@ -63,6 +65,8 @@ def main():
     args.add_argument('--revision', required=True)
     args.add_argument('--verify-only', action='store_true')
     args.add_argument('--airtime-demo', '--transaction-demo', dest='airtime_demo', choices=['on', 'off'])
+    args.add_argument('--speech-profile', choices=('keep', 'off', 'english', 'dual'), default='keep')
+    args.add_argument('--dual-verified', action='store_true')
     options = args.parse_args()
     if run('hostname') != 'attentive-lagos-server':
         raise RuntimeError('Wrong server')
@@ -75,13 +79,17 @@ def main():
         if (bank_env.get('WEMA_SANDBOX_AIRTIME_AUTO_APPROVE') != '1'
                 or bank_env.get('WEMA_SANDBOX_BUSINESS_ID', '').replace('-', '').lower() != 'a0c8cda23b464ee0898c48f9a4d3a444'):
             raise RuntimeError('Demo narration requires the approved Wema sandbox connector')
-    worker_env['WEMA_DEV_AIRTIME_DEMO'] = '1' if demo else '0'
-    worker_env['WEMA_DEV_TRANSACTION_DEMO'] = '1' if demo else '0'
+    if options.airtime_demo is not None:
+        worker_env['WEMA_DEV_AIRTIME_DEMO'] = '1' if demo else '0'
+        worker_env['WEMA_DEV_TRANSACTION_DEMO'] = '1' if demo else '0'
     binds = old['HostConfig'].get('Binds') or []
     source = next(Path(b.split(':')[0]) for b in binds if b.split(':')[1] == '/app/main.py')
     features = next(Path(b.split(':')[0]) for b in binds if b.split(':')[1] == '/app/agent/pre_rvc_features.py')
-    patched = patch_caller_context(patch_waiting_main(patch_main(source.read_text())))
-    patched_features = patch_inactivity(features.read_text())
+    speech = configure_speech(binds, worker_env, options.speech_profile, options.dual_verified)
+    main_source = speech.get('/app/main.py') or source.read_text()
+    feature_source = speech.get('/app/agent/pre_rvc_features.py') or features.read_text()
+    patched = patch_caller_context(patch_waiting_main(patch_main(main_source)))
+    patched_features = patch_inactivity(feature_source)
     if options.verify_only:
         print('Verified Wema overlay and SSH target')
         return
@@ -94,6 +102,14 @@ def main():
     features_dest = release / 'wema-pre-rvc-features.py'
     features_dest.write_text(patched_features)
     os.chmod(features_dest, 0o600)
+    replacements = {'/app/main.py': dest, '/app/agent/pre_rvc_features.py': features_dest}
+    for route, content in speech.items():
+        if route not in replacements:
+            replacement = release / ('wema-' + Path(route).name)
+            with replacement.open('x') as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(content)
+            replacements[route] = replacement
     tag = 'attentive/wema-voice:' + options.revision[:12]
     base_tag = 'attentive/wema-base:' + old['Image'].split(':')[-1][:16]
     run('docker', 'tag', old['Image'], base_tag)
@@ -102,6 +118,13 @@ def main():
         '-t', tag, str(release)], check=True)
     run('docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'python', tag,
         '-c', 'import agent.wema_passkey_bridge; import py_compile; py_compile.compile("/app/agent/dynamic_tools.py",doraise=True)')
+    if speech:
+        mounts = [item for dst, src in replacements.items()
+                  for item in ('--mount', f'type=bind,src={src},dst={dst},readonly')]
+        check = release / 'deployment/wema/check_speech.py'
+        run('docker', 'run', '--rm', '--network', 'none', *mounts,
+            '--mount', f'type=bind,src={check},dst=/app/check_speech.py,readonly',
+            '--entrypoint', 'python', tag, '-B', '/app/check_speech.py')
     # The probe uses the worker's own credentials, prints no caller or key data.
     for attempt in range(25):
         probe = subprocess.run(['docker', 'exec', '-i', NAME, 'python', '-'], input=IDLE_CHECK,
@@ -122,7 +145,6 @@ def main():
     config['Labels'] = {**(config.get('Labels') or {}),
                         'org.opencontainers.image.revision': options.revision}
     host = copy.deepcopy(old['HostConfig'])
-    replacements = {'/app/main.py': dest, '/app/agent/pre_rvc_features.py': features_dest}
     host['Binds'] = [str(replacements[b.split(':')[1]])+':'+b.split(':')[1]+':ro'
                      if b.split(':')[1] in replacements else b for b in binds]
     config['HostConfig'] = host

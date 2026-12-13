@@ -99,6 +99,28 @@ final class SDKClientTests: XCTestCase {
         XCTAssertEqual(smooth.themeKey, "animated:#A1B2C3:smooth")
     }
 
+    @MainActor
+    func testReusedCallRefreshesBeforeEachRoomAndFailsClosedOnWrongAgent() async throws {
+        let transport = MockTransport()
+        let call = AttentiveCall(provider: nil, makeTransport: { transport }, microphonePermission: { true },
+                                 sdkClient: makeClient("theme-refresh"))
+        SDKProtocol.resetThemeFixture()
+        try await call.loadConfiguration()
+        XCTAssertEqual(call.configuration?.themeKey, "default")
+        for theme in ["animated:#A30030:smooth", "animated:#00FF00:grain"] {
+            try await call.start(callerToken: "signed-caller-token", microphoneEnabled: false)
+            XCTAssertEqual(call.configuration?.themeKey, theme)
+            await call.end()
+        }
+        do {
+            try await call.start(callerToken: "signed-caller-token", microphoneEnabled: false)
+            XCTFail("A wrong-agent refresh must not open a room")
+        } catch { XCTAssertEqual(error as? CallError, .invalidResponse) }
+        XCTAssertEqual(transport.connections, 2)
+        XCTAssertEqual(SDKProtocol.themeRequests, ["configuration", "configuration", "calls",
+                                                   "configuration", "calls", "configuration"])
+    }
+
     private func makeClient(_ path: String = "success", customerID: String? = nil, phoneNumber: String? = nil) -> SDKClient {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SDKProtocol.self]
@@ -108,6 +130,11 @@ final class SDKClientTests: XCTestCase {
 }
 
 private final class SDKProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var requests: [String] = []
+    static var themeRequests: [String] { lock.withLock { requests } }
+    static func resetThemeFixture() { lock.withLock { requests = [] } }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -159,6 +186,20 @@ private final class SDKProtocol: URLProtocol {
         } else {
             response = ["serverUrl": path == "insecure" ? "ws://rtc.example.test" : "wss://rtc.example.test",
                         "roomName": "room", "participantToken": "test-token"]
+        }
+        if path == "theme-refresh" {
+            let endpoint = request.url!.lastPathComponent
+            Self.lock.withLock { Self.requests.append(endpoint) }
+            if endpoint == "configuration" {
+                XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
+                XCTAssertNil(body["callerToken"])
+                switch Self.themeRequests.filter({ $0 == "configuration" }).count {
+                case 1: response["themeKey"] = "default"
+                case 2: response["themeKey"] = "animated:#A30030:smooth"
+                case 3: response["themeKey"] = "animated:#00FF00:grain"
+                default: response["agentId"] = "agt_other"
+                }
+            }
         }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: errorStatuses[path] ?? 200,
             httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)

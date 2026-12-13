@@ -41,7 +41,7 @@ is submitted in this mode, and previous bank journals are preserved. Cancelled,
 expired or unmatched approval cannot complete a demo operation. The bank currently
 exposes Airtime and Transfer ceremonies; the data demo explicitly reuses Airtime.
 This does not implement a production data executor or enable real transfers.
-Code and the workflow default off. Disable with `--transaction-demo off` before
+An unconfigured worker defaults off. The workflow preserves existing flags. Disable with `--transaction-demo off` before
 production. `WEMA_DEV_AIRTIME_DEMO` is retained as a compatibility setting.
 
 The initial acknowledgment plays concurrently with preparation instead of
@@ -72,3 +72,55 @@ Interrupted synthesis is never cached, corrupted cache falls back to synthesis,
 and the text is added to chat once so the model does not introduce itself again.
 The first call for a voice still synthesizes it. This improves the worker/audio
 portion of startup; SDK API bootstrap latency is measured separately.
+
+## Optional English Nneka speech profile
+
+Use **Deploy Wema voice overlay** on a reviewed main revision. Start with
+`verify_only=true` and leave `dev_transaction_demo=keep` to preserve both
+transaction flags. Preflight fingerprints all four private overlay files for an
+enabled profile. Unknown contents stop the release before the idle check.
+A real release also runs the offline speech tests in the new image with the
+candidate mounts, without restarting a live worker first.
+
+| Speech profile | Behavior |
+|---|---|
+| `keep` | Preserve the previous mode. An unconfigured worker remains off. |
+| `off` | Disable the new session gates. Existing calls drain before deployment. |
+| `english` | Use English batch recognition and two local synthesis slots at the existing voice endpoint. Uses no custom routing header. |
+| `dual` | Use three fast slots and two base slots. Requires `dual_verified=true` after verifying both routes. |
+
+Only the dedicated Wema dispatch, Wema business, configured agent, English
+language, Nneka voice, Qwen3-ASR and Qwen3-TTS Base 24 kHz on the operator's
+gateway qualify. Wema's existing account and device approval logic, DeepFilter,
+pVAD, speaker checks and greeting cache stay in place. A different voice,
+language, model or endpoint keeps its prior behavior.
+
+The speech boundary uses a 0.45 Silero activation threshold and 350 ms silence.
+Number capture uses 750 ms silence, a 1.8 s partial-digit flush and a 30 s
+capture window. English retains the existing ten-digit threshold. The SDK
+endpointing range is 500–1,200 ms. At most one interim recognition runs per
+utterance plus an English final. A 2.5 s final timeout or empty final replays
+the utterance once via realtime ASR. Audio reaching 25 seconds switches the
+stream to realtime. The Wema context vocabulary stays in the request.
+
+TTS uses 40 ms PCM frames, a 200 ms initial buffer, four initial codec frames
+on the first fast slot (the first base slot in English mode) and ten on the
+rest. File locks in a private container directory serialize concurrent workers.
+They do not coordinate multiple hosts. An eight-second queue timeout falls back
+to normal synthesis. In dual mode only, the header `X-Odion-Speech-Route`
+selects `wema-nneka-v1` or `wema-nneka-base-v1`. A pre-audio 400, 429, 502,
+503 or 504 gets one retry on the original route. No private header is forwarded
+on redirects. The profile does not add retries for interrupted PCM.
+
+Before dual mode, provision the correct Nneka voice on both engines, restrict
+the two header values to the Wema source and route, and prove distinct upstream
+destinations in gateway logs plus non-silent 24 kHz audio. An HTTP 200 alone
+may be the original backend. Check capacity jointly with every other tenant.
+A worker release alone cannot enable the stateful waveform decoder on the NPU.
+
+Run the same profile with `verify_only=false` after reviewing preflight.
+Check for the profile activation event, ASR final timings, speech-slot waits,
+and actual routes, then test the opening, number pauses, interruption, language
+and voice overrides, device approval and hangup using an approved test account.
+Select `off` to disable. The existing previous-container backup supports full
+restoration. Keep private runtime overlays and credentials out of Git.

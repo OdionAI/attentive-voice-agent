@@ -8,3 +8,5 @@ COPY agent/wema_passkey_bridge.py /app/agent/wema_passkey_bridge.py
 COPY agent/wema_caller_context.py /app/agent/wema_caller_context.py
 COPY agent/wema_greeting.py /app/agent/wema_greeting.py
 COPY latency_lab/passkey.py /app/latency_lab/passkey.py
+COPY agent/wema_speech.py /app/agent/wema_speech.py
+COPY agent/wema_batch.py /app/agent/wema_batch.py

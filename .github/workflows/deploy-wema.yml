@@ -8,6 +8,16 @@ on:
         default: true
       dev_transaction_demo:
         description: Simulate approved airtime, data and transfers in the Wema sandbox
+        type: choice
+        options: [keep, 'true', 'false']
+        default: keep
+      speech_profile:
+        description: Dedicated English Nneka speech settings
+        type: choice
+        options: [keep, 'off', english, dual]
+        default: keep
+      dual_verified:
+        description: Both private Wema routes have been verified from the Wema host
         type: boolean
         default: false
 permissions:
@@ -43,12 +53,21 @@ jobs:
         env:
           VERIFY_ONLY: ${{ inputs.verify_only }}
           DEV_AIRTIME_DEMO: ${{ inputs.dev_transaction_demo }}
+          SPEECH_PROFILE: ${{ inputs.speech_profile }}
+          DUAL_VERIFIED: ${{ inputs.dual_verified }}
         run: |
           set -euo pipefail
           release="/opt/attentive/releases/wema-ci/${GITHUB_SHA}-${GITHUB_RUN_ID}"
           ssh lagos-app "install -d -m 700 '$release'"
           git archive HEAD | ssh lagos-app "tar -xf - --no-same-owner -C '$release'"
-          args=(--airtime-demo off)
-          if [[ "$DEV_AIRTIME_DEMO" == true ]]; then args=(--airtime-demo on); fi
+          case "$SPEECH_PROFILE" in keep|off|english|dual) ;; *) exit 2;; esac
+          args=(--speech-profile "$SPEECH_PROFILE")
+          if [[ "$DUAL_VERIFIED" == true ]]; then args+=(--dual-verified); fi
+          case "$DEV_AIRTIME_DEMO" in
+            keep) ;;
+            true) args+=(--airtime-demo on);;
+            false) args+=(--airtime-demo off);;
+            *) exit 2;;
+          esac
           if [[ "$VERIFY_ONLY" == true ]]; then args+=(--verify-only); fi
           ssh lagos-app python3 "$release/deployment/wema/deploy.py" --release "$release" --revision "$GITHUB_SHA" "${args[@]}"

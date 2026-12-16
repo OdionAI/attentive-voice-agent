@@ -527,3 +527,11 @@ Update this README whenever changes affect:
 Keep it aligned with:
 
 - [`../SALES_GIRL_PLATFORM_STATUS.md`](/Users/woron/Documents/sales-girl/_generated_repos/SALES_GIRL_PLATFORM_STATUS.md)
+
+### Isolated AICC test dispatch (candidate)
+
+Use the infra repository's deployments/aicc-test compiler on a separate named test worker only.
+Set AICC_TEST_BUSINESS_ID and the matching RVC_AICC_SIP_ROUTE together. Test dispatch
+requires an exact trunk, room prefix, business, worker and called number. No caller,
+dynamic dashboard or default route can override the binding. Use isolated test
+services and empty production credentials. Existing workers need no change.

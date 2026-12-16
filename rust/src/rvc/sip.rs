@@ -105,6 +105,7 @@ fn lookup<'a>(map: &'a Map<String, Value>, raw: &str) -> Option<&'a Value> {
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
+    pub test_only: bool,
     pub trunk_ids: Vec<String>,
     pub room_prefix: String,
     pub business_id: String,
@@ -126,7 +127,26 @@ impl Config {
             || self.trunk_ids.iter().any(|s| s.trim().is_empty())
             || self.room_prefix.is_empty()
             || self.business_id.trim().is_empty()
-            || self.config_agent_id.trim().is_empty()
+            || (!self.test_only && self.config_agent_id.trim().is_empty())
+            || (self.test_only
+                && (self.trunk_ids.len() != 1
+                    || self.room_prefix != format!("aicc-test-{}-", self.business_id)
+                    || !self.caller_routes.is_empty()
+                    || !self.language_routes.is_empty()
+                    || self.did_routes.is_empty()
+                    || self.did_routes.iter().any(|(did, item)| {
+                        did == "671"
+                            || !(3..=15).contains(&did.len())
+                            || !did.bytes().all(|c| c.is_ascii_digit())
+                            || item["business_id"] != self.business_id
+                            || item["config_agent_id"]
+                                .as_str()
+                                .unwrap_or("")
+                                .trim()
+                                .is_empty()
+                            || item.get("transfer_target_number").is_some()
+                            || item.get("transfer_from_number").is_some()
+                    })))
         {
             Err("unconfigured SIP dispatch scope".into())
         } else {
@@ -146,13 +166,22 @@ impl Config {
             (key.trim().to_ascii_uppercase() == want
                 && value.is_object()
                 && !value.as_object().is_some_and(Map::is_empty))
-                .then_some(value)
+            .then_some(value)
         })
     }
 
     pub fn dispatch(&self, metadata: &str, room: &str) -> Result<Option<Dispatch>, String> {
         let data: Value =
             serde_json::from_str(metadata).map_err(|_| "invalid SIP dispatch metadata")?;
+        if self.test_only {
+            if data["test_business_id"] != self.business_id
+                || data["entry_surface"] != "aicc_inbound"
+            {
+                return Err("invalid test dispatch".into());
+            }
+        } else if data.get("test_business_id").is_some() || room.starts_with("aicc-test-") {
+            return Err("test dispatch on shared worker".into());
+        }
         if data["entry_surface"] != "aicc_inbound" {
             return Ok(None);
         }
@@ -246,7 +275,24 @@ impl Dispatch {
         let caller_route = lookup(&self.config.caller_routes, caller)
             .or_else(|| lookup(&self.config.caller_routes, identity))
             .or_else(|| lookup(&self.config.caller_routes, &self.room));
-        let mut did_route = lookup(&self.config.did_routes, &called);
+        let mut did_route = if self.config.test_only {
+            if dashboard.is_some() {
+                return Err("unexpected test override".into());
+            }
+            let pattern =
+                regex::Regex::new(r"(?i)^(?:sip:|tel:)?[+]?([0-9]{3,15})(?:@[^@ <>]+)?$").unwrap();
+            let matched = pattern
+                .captures(called.trim())
+                .ok_or("invalid test number")?;
+            Some(
+                self.config
+                    .did_routes
+                    .get(&matched[1])
+                    .ok_or("unmapped test number")?,
+            )
+        } else {
+            lookup(&self.config.did_routes, &called)
+        };
         if called.is_empty() {
             for (key, value) in &lower {
                 if CALLER.contains(&key.as_str()) || key == "sip.trunkid" {
@@ -407,6 +453,37 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn test_trunk_is_exact_and_has_no_fallback() {
+        let mut config: Config = serde_json::from_value(json!({
+            "test_only":true,"business_id":"alpha","room_prefix":"aicc-test-alpha-",
+            "trunk_ids":["ST_TEST"],"did_routes":{"8100":{"business_id":"alpha","config_agent_id":"a"}}
+        })).unwrap();
+        let meta = json!({"entry_surface":"aicc_inbound","test_business_id":"alpha","sip_trunk_id":"ST_TEST"}).to_string();
+        let room = "aicc-test-alpha-1";
+        let dispatch = config.dispatch(&meta, room).unwrap().unwrap();
+        let attrs = HashMap::from([
+            ("sip.trunkID".into(), "ST_TEST".into()),
+            ("sip.phoneNumber".into(), "8100".into()),
+        ]);
+        let resolve =
+            |number: &str| dispatch.resolve(ParticipantKind::Sip, "caller", &attrs, number, None);
+        assert_eq!(
+            resolve("sip:8100@test.invalid").unwrap()["config_agent_id"],
+            "a"
+        );
+        for unknown in ["", "671", "8101", "008100", "foo8100"] {
+            assert!(resolve(unknown).is_err());
+        }
+        assert!(config
+            .dispatch(&meta.replace("alpha", "beta"), room)
+            .is_err());
+        assert!(config
+            .dispatch(&meta.replace("ST_TEST", "ST_OTHER"), room)
+            .is_err());
+        config.did_routes["8100"]["business_id"] = json!("beta");
+        assert!(config.validate().is_err());
+    }
+    #[test]
     fn language_route_matches_canonical_codes_case_insensitively() {
         let mut config = Config::default();
         config.language_routes = serde_json::from_value(json!({
@@ -414,8 +491,14 @@ mod tests {
             "hau":   {"config_agent_id": "abdul", "configured_agent_name": "Abdul"}
         }))
         .unwrap();
-        assert_eq!(config.language_route("HAU").unwrap()["config_agent_id"], "abdul");
-        assert_eq!(config.language_route(" en-ng ").unwrap()["config_agent_id"], "amaka");
+        assert_eq!(
+            config.language_route("HAU").unwrap()["config_agent_id"],
+            "abdul"
+        );
+        assert_eq!(
+            config.language_route(" en-ng ").unwrap()["config_agent_id"],
+            "amaka"
+        );
         assert!(config.language_route("YOR").is_none());
         assert!(config.language_route("").is_none());
         // an empty map -> no override, routing unchanged

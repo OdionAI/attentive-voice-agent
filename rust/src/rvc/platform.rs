@@ -442,6 +442,12 @@ impl Services {
         if !body.is_object() || body["status"] == "failed" || body["status"] == "disabled" {
             return Err("configured agent could not be loaded".into());
         }
+        if self.scope.room().starts_with("aicc-test-")
+            && (body["business_id"] != self.scope.business_id()
+                || body["agent_id"] != self.scope.agent_id())
+        {
+            return Err("missing test scope".into());
+        }
         if body["business_id"]
             .as_str()
             .is_some_and(|id| id != self.scope.business_id())

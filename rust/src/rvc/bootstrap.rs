@@ -40,6 +40,16 @@ impl OperatorConfig {
         }
         if let Some(sip) = &self.sip {
             sip.validate()?;
+            if sip.test_only
+                && (self.worker.agent_name != format!("aicc-test-{}", sip.business_id)
+                    || self.capacity.business_id != sip.business_id
+                    || !platform.billing.base_url.is_empty()
+                    || !regex::Regex::new(r"^https://[a-z0-9-]+[.]aicc-test[.][a-z0-9.-]+$")
+                        .unwrap()
+                        .is_match(&platform.conversation.base_url))
+            {
+                return Err("test worker scope mismatch".into());
+            }
         }
         Ok(())
     }
@@ -58,7 +68,7 @@ impl OperatorConfig {
                 .as_ref()
                 .is_some_and(|sip| matches!(sip.dispatch(metadata, room), Ok(Some(_))));
         }
-        data["session_token"].is_string()
+        !self.sip.as_ref().is_some_and(|sip| sip.test_only) && data["session_token"].is_string()
     }
     pub fn sip_dispatch(
         &self,
@@ -89,7 +99,11 @@ impl OperatorConfig {
             .remote_headers(&room.local_participant(), participant)
             .await;
         let called = dispatch.called(participant, &headers);
-        let dashboard = sip::dashboard_route(&platform.agent, &called).await;
+        let dashboard = if self.sip.as_ref().is_some_and(|sip| sip.test_only) {
+            None
+        } else {
+            sip::dashboard_route(&platform.agent, &called).await
+        };
         let scope = dispatch.scope(participant, &headers, dashboard.as_ref())?;
         let services = Services::new(platform.clone(), scope, trace.clone())?;
         self.prepare_sip_services(services, headers, &room.name(), trace)

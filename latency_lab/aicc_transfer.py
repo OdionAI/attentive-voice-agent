@@ -6,6 +6,12 @@ from livekit import api
 
 async def bridge_call(client, *, room_name, session_id, reason_summary, caller_phone="", config=None):
     cfg = os.environ if config is None else config
+    if os.getenv("AICC_TEST_BUSINESS_ID"):
+        # Test workers never inherit the shared AICC bridge.
+        cfg = {key: os.getenv("TEST_" + key, "") for key in (
+            "AICC_OUTBOUND_TRUNK_ID", "AICC_TRANSFER_TARGET_NUMBER",
+            "AICC_TRANSFER_PRESERVE_CALLER_ID", "AICC_TRANSFER_FROM_NUMBER",
+        )}
     trunk = str(cfg.get('AICC_OUTBOUND_TRUNK_ID', '')).strip()
     target = str(cfg.get('AICC_TRANSFER_TARGET_NUMBER', '')).strip()
     preserve = str(cfg.get('AICC_TRANSFER_PRESERVE_CALLER_ID', '')).lower() == 'true'

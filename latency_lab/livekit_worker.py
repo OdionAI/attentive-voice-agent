@@ -408,7 +408,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 )
                 or ""
             ).strip()
-            dashboard_route = await resolve_dashboard_sip_route(number=called_number) if called_number else {}
+            dashboard_route = await resolve_dashboard_sip_route(number=called_number) if called_number and not sip_route.get("test_only") else {}
             dynamic_did_route = None
             if dashboard_route.get("status") == "success":
                 dynamic_did_route = {
@@ -454,6 +454,11 @@ async def entrypoint(ctx: JobContext) -> None:
             trace=trace,
             routing_context=session_routing_context(identity),
         )
+        if sip_route and sip_route.get("test_only") and (
+            agent_context.business_id != identity["business_id"]
+            or agent_context.agent_id != identity["config_agent_id"]
+        ):
+            raise RuntimeError("Test runtime configuration does not match dispatch.")
         if not agent_context.loaded:
             raise RuntimeError("Configured agent could not be loaded; refusing an unconfigured call.")
         if outbound_claim:

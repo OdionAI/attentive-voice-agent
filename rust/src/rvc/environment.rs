@@ -239,7 +239,21 @@ pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<OperatorConfi
         recording[field] = json!(number(&value(&[env], default))?);
     }
     voice["recording"] = recording;
-    voice["transfer"] = json!({"outbound_trunk_id":value(&["AICC_OUTBOUND_TRUNK_ID"],""),"target_number":value(&["AICC_TRANSFER_TARGET_NUMBER"],""),"from_number":value(&["AICC_TRANSFER_FROM_NUMBER"],""),"preserve_caller_id":boolean(&value(&["AICC_TRANSFER_PRESERVE_CALLER_ID"],"false"))?});
+    let tenant = value(&["AICC_TEST_BUSINESS_ID"], "");
+    let transfer = |key: &str| {
+        if tenant.is_empty() {
+            value(&[key], "")
+        } else {
+            value(&[&format!("TEST_{key}")], "")
+        }
+    };
+
+    voice["transfer"] = json!({
+        "outbound_trunk_id":transfer("AICC_OUTBOUND_TRUNK_ID"),
+        "target_number":transfer("AICC_TRANSFER_TARGET_NUMBER"),
+        "from_number":transfer("AICC_TRANSFER_FROM_NUMBER"),
+        "preserve_caller_id":boolean(&transfer("AICC_TRANSFER_PRESERVE_CALLER_ID"))?
+    });
     if let Some(path) = get("RVC_LAB_REPORT_DIR") {
         voice["report_dir"] = json!(path);
     }
@@ -247,10 +261,17 @@ pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<OperatorConfi
     let voice: Config =
         serde_json::from_value(voice).map_err(|_| "invalid native voice environment types")?;
     voice.validate()?;
-    let sip = match get("RVC_AICC_SIP_ROUTE").filter(|s| !s.trim().is_empty()) {
+    let sip: Option<super::sip::Config> = match get("RVC_AICC_SIP_ROUTE")
+        .filter(|s| !s.trim().is_empty())
+    {
         Some(raw) => Some(serde_json::from_str(&raw).map_err(|_| "invalid RVC_AICC_SIP_ROUTE")?),
         None => None,
     };
+    if sip.as_ref().is_some_and(|s| s.test_only) != !tenant.is_empty()
+        || (!tenant.is_empty() && !sip.as_ref().is_some_and(|s| s.business_id == tenant))
+    {
+        return Err("test environment and route disagree".into());
+    }
     let capacity_business = value(&["MOMO_CALL_CAPACITY_BUSINESS_ID"], "");
     if !capacity_business.trim().is_empty()
         && (value(&["CONVERSATION_SERVICE_TOKEN"], "").trim().is_empty()
@@ -349,6 +370,36 @@ mod tests {
         .into_iter()
         .map(|(k, v)| (k.into(), v.into()))
         .collect()
+    }
+    #[test]
+    fn isolated_worker_cannot_inherit_shared_destinations() {
+        let mut env = fixture();
+        for (key, value) in [
+            ("RVC_LAB_LIVEKIT_AGENT_NAME", "aicc-test-alpha"),
+            ("AICC_TEST_BUSINESS_ID", "alpha"),
+            (
+                "CONVERSATION_SERVICE_BASE_URL",
+                "https://alpha.aicc-test.invalid",
+            ),
+            ("CONVERSATION_SERVICE_TOKEN", "fixture"),
+            ("AICC_OUTBOUND_TRUNK_ID", "ST_SHARED"),
+            ("AICC_TRANSFER_TARGET_NUMBER", "999"),
+            ("MOMO_CALL_CAPACITY_BUSINESS_ID", "alpha"),
+        ] {
+            env.insert(key.into(), value.into());
+        }
+        env.insert("RVC_AICC_SIP_ROUTE".into(),json!({
+            "test_only": true, "business_id":"alpha", "room_prefix":"aicc-test-alpha-",
+            "trunk_ids":["ST_TEST"],"did_routes":{"8100":{"business_id":"alpha","config_agent_id":"agent"}}
+        }).to_string());
+        let config = from_lookup(|k| env.get(k).cloned()).unwrap();
+        assert!(config.voice.transfer.outbound_trunk_id.is_empty());
+        assert!(!config.accepts(r#"{"session_token":"fixture"}"#, "web"));
+        env.insert(
+            "CONVERSATION_SERVICE_BASE_URL".into(),
+            "https://shared.invalid".into(),
+        );
+        assert!(from_lookup(|k| env.get(k).cloned()).is_err());
     }
     #[test]
     fn existing_deployment_services_credentials_and_flags_survive() {

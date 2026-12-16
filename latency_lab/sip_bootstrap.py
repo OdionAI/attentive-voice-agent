@@ -87,10 +87,29 @@ def _lookup_any(number_map, values):
 
 def resolve_route(metadata, room_name):
     payload = json.loads(metadata or "{}")
+    tenant = os.getenv("AICC_TEST_BUSINESS_ID", "")
+    if not tenant and ("test_business_id" in payload or room_name.startswith("aicc-test-")):
+        raise ValueError("Test dispatch on a shared worker.")
+    if tenant and payload.get("entry_surface") != "aicc_inbound":
+        raise ValueError("Test worker accepts only SIP dispatch.")
     if payload.get("entry_surface") != "aicc_inbound":
         return None
     route = json.loads(os.getenv("RVC_AICC_SIP_ROUTE", "{}"))
     trunk = payload.get("sip_trunk_id")
+    if tenant or (isinstance(route, dict) and route.get("test_only")):
+        prefix = f"aicc-test-{tenant}-"
+        if (not tenant or route.get("test_only") is not True
+                or tenant != route.get("business_id")
+                or tenant != os.getenv("MOMO_CALL_CAPACITY_BUSINESS_ID")
+                or os.getenv("BILLING_SERVICE_BASE_URL") or os.getenv("BILLING_API_BASE_URL")
+                or not re.fullmatch(r"https://[a-z0-9-]+[.]aicc-test[.][a-z0-9.-]+",
+                                    os.getenv("CONVERSATION_SERVICE_BASE_URL", ""))
+                or route.get("room_prefix") != prefix or not room_name.startswith(prefix)
+                or not trunk or route.get("trunk_ids") != [trunk]
+                or os.getenv("RVC_LAB_LIVEKIT_AGENT_NAME") != f"aicc-test-{tenant}"
+                or payload.get("test_business_id") != tenant):
+            raise ValueError("Invalid test dispatch scope.")
+        return {**route, "expected_trunk_id": trunk}
     if (not isinstance(route, dict) or trunk not in route.get("trunk_ids", [])
             or not route.get("room_prefix") or not room_name.startswith(route["room_prefix"])
             or not route.get("business_id") or not route.get("config_agent_id")):
@@ -111,34 +130,43 @@ def participant_identity(route, participant, room_name, sip_kind, *, called_over
 
     did_map = route.get("did_routes") or {}
     caller_map = route.get("caller_routes") or {}
-    # The caller/From number must never be mistaken for a configured To route.
-    other_callee_values = [
-        str(value) for key, value in lowered.items()
-        if key not in _CALLER_KEYS and key != "sip.trunkid"
-    ]
+    if route.get("test_only"):
+        # Never resolve a tenant from a caller, a loose suffix, or a global DID.
+        match = re.fullmatch(r"(?:sip:|tel:)?[+]?([0-9]{3,15})(?:@[^@ <>]+)?", str(called).strip(), re.I)
+        chosen = did_map.get(match[1]) if match else None
+        if (not chosen or match[1] == "671" or chosen.get("business_id") != route["business_id"]
+                or not chosen.get("config_agent_id") or dynamic_did_route is not None):
+            raise ValueError("Unmapped test destination.")
+        did_route = chosen
+    else:
+        # The caller/From number must never be mistaken for a configured To route.
+        other_callee_values = [
+            str(value) for key, value in lowered.items()
+            if key not in _CALLER_KEYS and key != "sip.trunkid"
+        ]
 
-    # Temporary diagnostic: which attributes did this call actually carry?
-    try:
-        print(f"[sip-routing] attrs={json.dumps(attrs, default=str)}", file=sys.stderr, flush=True)
-    except Exception:
-        pass
+        # Temporary diagnostic: which attributes did this call actually carry?
+        try:
+            print(f"[sip-routing] attrs={json.dumps(attrs, default=str)}", file=sys.stderr, flush=True)
+        except Exception:
+            pass
 
-    caller_route = (
-        _lookup(caller_map, caller)
-        or _lookup_any(caller_map, [participant.identity, room_name])
-    )
-    did_route = (
-        _lookup(did_map, called)
-        or (None if called else _lookup_any(did_map, other_callee_values))
-    )
-    # A caller-specific override is opt-in per route. This lets a verified
-    # caller reach their configured agent when a carrier rewrites a dialed DID
-    # to a shared short code, while keeping DID-first routing for everyone else.
-    chosen = (
-        caller_route
-        if caller_route and caller_route.get("override_did_routes") is True
-        else dynamic_did_route or did_route or caller_route or {}
-    )
+        caller_route = (
+            _lookup(caller_map, caller)
+            or _lookup_any(caller_map, [participant.identity, room_name])
+        )
+        did_route = (
+            _lookup(did_map, called)
+            or (None if called else _lookup_any(did_map, other_callee_values))
+        )
+        # A caller-specific override is opt-in per route. This lets a verified
+        # caller reach their configured agent when a carrier rewrites a dialed DID
+        # to a shared short code, while keeping DID-first routing for everyone else.
+        chosen = (
+            caller_route
+            if caller_route and caller_route.get("override_did_routes") is True
+            else dynamic_did_route or did_route or caller_route or {}
+        )
     identity = {
         "business_id": chosen.get("business_id") or route["business_id"],
         "config_agent_id": chosen.get("config_agent_id") or route["config_agent_id"],

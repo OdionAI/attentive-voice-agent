@@ -189,3 +189,54 @@ class AiccNumberRoutingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IsolatedDispatchTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        from unittest.mock import patch
+        self.scope = {"entry_surface": "aicc_inbound", "test_business_id": "alpha", "sip_trunk_id": TRUNK}
+        self.room = "aicc-test-alpha-call"
+        self.route = {**ROUTE, "test_only": True, "room_prefix": "aicc-test-alpha-", "business_id": "alpha",
+                      "did_routes": {"8100": {"business_id": "alpha", "config_agent_id": "test", "outbound_required": True}}}
+        self.env = patch.dict(os.environ, {"AICC_TEST_BUSINESS_ID": "alpha",
+                              "MOMO_CALL_CAPACITY_BUSINESS_ID": "alpha",
+                              "BILLING_SERVICE_BASE_URL": "", "BILLING_API_BASE_URL": "",
+                              "CONVERSATION_SERVICE_BASE_URL": "https://alpha.aicc-test.invalid",
+                              "RVC_LAB_LIVEKIT_AGENT_NAME": "aicc-test-alpha",
+                              "RVC_AICC_SIP_ROUTE": json.dumps(self.route)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def resolve(self, **overrides):
+        return sip_bootstrap.resolve_route(json.dumps({**self.scope, **overrides}), self.room)
+
+    def identify(self, called, **kw):
+        caller = SimpleNamespace(kind=3, identity="8100", attributes={
+            "sip.trunkID": TRUNK, "sip.phoneNumber": "8100", "sip.to": called})
+        return sip_bootstrap.participant_identity(self.resolve(), caller, self.room, 3, **kw)
+
+    def test_exact(self):
+        result = self.identify("sip:8100@test.invalid")
+        self.assertEqual(result["config_agent_id"], "test")
+        self.assertTrue(result["outbound_required"])
+
+    def test_no_fallback(self):
+        for called in ["", "8101", "x8100", "671", "008100"]:
+            with self.assertRaises(ValueError):
+                self.identify(called)
+        with self.assertRaises(ValueError):
+            self.identify("8100", dynamic_did_route={"business_id": "beta"})
+
+    def test_misdispatch(self):
+        for key in ["test_business_id", "sip_trunk_id", "entry_surface"]:
+            with self.assertRaises(ValueError):
+                self.resolve(**{key: "other"})
+        self.room = "aicc-test-beta-123"
+        with self.assertRaises(ValueError):
+            self.resolve()
+
+    def test_shared_worker_refuses_test(self):
+        self.env.stop()
+        with self.assertRaises(ValueError):
+            self.resolve()

@@ -128,3 +128,17 @@ class TransferDefinitionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBridgeIsolation(unittest.IsolatedAsyncioTestCase):
+    async def test_no_inherited_destination(self):
+        import os
+        from unittest.mock import patch
+        client = SimpleNamespace(sip=FakeSip())
+        with patch.dict(os.environ, {"AICC_TEST_BUSINESS_ID": "alpha"}, clear=True):
+            result = await aicc_transfer.bridge_call(
+                client, room_name="synthetic", session_id="fake", reason_summary="test",
+                config={"AICC_OUTBOUND_TRUNK_ID": "shared", "AICC_TRANSFER_TARGET_NUMBER": "100",
+                        "AICC_TRANSFER_FROM_NUMBER": "200"})
+        self.assertEqual(result["status"], "failed")
+        client.sip.create_sip_participant.assert_not_awaited()

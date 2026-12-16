@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -307,6 +308,11 @@ async def load_agent_runtime_context(
         )
         return base
 
+    test_business = os.getenv("AICC_TEST_BUSINESS_ID")
+    if test_business and (payload.get("business_id") != test_business
+                          or room_context.business_id != test_business
+                          or payload.get("agent_id") != room_context.agent_id):
+        raise RuntimeError("Test Agent Config response outside dispatch scope.")
     raw_knowledge_base_ids = payload.get("knowledge_base_ids")
     knowledge_base_ids = tuple(
         str(item).strip()

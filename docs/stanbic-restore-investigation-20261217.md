@@ -40,3 +40,15 @@ existing account details or change an existing name without verification.
 Enrollment ownership, replay resistance, audio quality, sidecar isolation,
 startup and full real-call behavior remain unverified. Do not deploy this
 candidate until those controls and a dedicated release path are in place.
+
+Huawei IAM and ECS read-only checks on 2026-12-17 confirmed that the
+`odion-huawei-cloud` account's `af-south-1` project contains both
+`attentive-lagos-jump` and `attentive-lagos-server`. This establishes cloud
+account ownership of the host, not ownership of a destination business or a
+safe test deployment path. The current public browser issuer does not provide
+the tester-bound dispatch metadata this candidate requires.
+
+The candidate rejects previously enrolled testers attempting to enroll again,
+duplicate audio within a session, and silence at the test sidecar. It does not
+yet provide atomic protection against concurrent enrollment sessions or a
+general replay/liveness guarantee. Those remain release blockers.

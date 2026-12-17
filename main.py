@@ -21,6 +21,7 @@ from livekit.agents import (
     InterruptionOptions,
     NOT_GIVEN,
     AgentServer,
+    Agent,
     AgentSession,
     JobContext,
     TurnHandlingOptions,
@@ -4407,8 +4408,12 @@ async def entrypoint(ctx: JobContext):
     """
     Single entrypoint: start English or French agent based on AGENT_NAME.
     """
-    if os.getenv("STANBIC_TEST_ISOLATED", "").lower() == "true" and not _is_en_agent_name(AGENT_NAME):
-        raise RuntimeError("Stanbic test worker requires a named English dispatch")
+    stanbic_test = os.getenv("STANBIC_TEST_ISOLATED", "").lower() == "true"
+    if stanbic_test:
+        if not _is_en_agent_name(AGENT_NAME) or AGENT_NAME == "sales-girl-agent-en":
+            raise RuntimeError("Stanbic test worker requires a unique named English dispatch")
+        if any(os.getenv(key, "").strip() for key in ("BILLING_HOOK_BASE_URL", "CONVERSATION_API_BASE_URL")) or is_recording_enabled():
+            raise RuntimeError("Billing, conversation persistence and recording must be disabled for the Stanbic test")
     if _is_en_agent_name(AGENT_NAME):
         userdata = await _init_session_userdata(ctx, language="en")
         if os.getenv("STANBIC_TEST_ISOLATED", "").lower() == "true" and not stanbic_dispatch_authorized(userdata, _job_metadata_from_ctx(ctx)):
@@ -4500,14 +4505,17 @@ async def entrypoint(ctx: JobContext):
             stt_engine=stt_engine,
             tts_engine=tts_engine,
         )
-        attach_wema_passkey(ctx, session, userdata, active_agent_config)
-        dynamic_tools = build_dynamic_http_tools(
-            active_agent_config,
-            excluded_tool_names=set(BUILTIN_RUNTIME_TOOL_NAMES),
-            pre_hook=wema_before_tool,
-            result_hook=wema_after_tool,
-        )
-        dynamic_tools = list(dynamic_tools or []) + build_stanbic_voice_tools(userdata)
+        if stanbic_test:
+            dynamic_tools = build_stanbic_voice_tools(userdata)
+        else:
+            attach_wema_passkey(ctx, session, userdata, active_agent_config)
+            dynamic_tools = build_dynamic_http_tools(
+                active_agent_config,
+                excluded_tool_names=set(BUILTIN_RUNTIME_TOOL_NAMES),
+                pre_hook=wema_before_tool,
+                result_hook=wema_after_tool,
+            )
+            dynamic_tools = list(dynamic_tools or []) + build_stanbic_voice_tools(userdata)
         if dynamic_tools:
             logger.info(
                 "Registered dynamic runtime tools: %s",
@@ -4544,7 +4552,7 @@ async def entrypoint(ctx: JobContext):
                     },
                 )
             await session.start(
-                agent=SalonAgent(instructions=instructions, tools=dynamic_tools),
+                agent=(Agent if stanbic_test else SalonAgent)(instructions=instructions, tools=dynamic_tools),
                 room=ctx.room,
                 room_options=room_io.RoomOptions(delete_room_on_close=True),
             )

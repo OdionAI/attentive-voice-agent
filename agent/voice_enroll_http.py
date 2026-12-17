@@ -20,6 +20,7 @@ from .voice_auth import (
     normalize_owner_email,
     normalize_owner_key,
     pcm_from_wav_bytes,
+    speech_quality,
     voice_auth_root,
     voice_auth_store,
     voice_auth_threshold,
@@ -158,6 +159,10 @@ async def _enroll(request: web.Request) -> web.Response:
     if not audio:
         return web.json_response({"detail": "Voice audio is required."}, status=400)
     try:
+        if os.getenv("STANBIC_TEST_DEMO_ACCOUNTS", "").lower() == "true":
+            samples, sample_rate = pcm_from_wav_bytes(audio)
+            if speech_quality(samples, sample_rate)["usable"] < 1.0:
+                return web.json_response({"detail": "Insufficient speech."}, status=400)
         result = enroll_wav_bytes(key, audio)
     except ValueError as exc:
         return web.json_response({"detail": str(exc)}, status=400)

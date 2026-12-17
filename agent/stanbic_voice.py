@@ -12,6 +12,7 @@ The voiceprint store and demo accounts live in the voice-auth sidecar
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 import os
@@ -65,7 +66,8 @@ def stanbic_voice_enabled(userdata: dict[str, Any] | None) -> bool:
 
 def stanbic_dispatch_authorized(userdata: dict[str, Any], metadata: dict[str, Any]) -> bool:
     """Require the server-created dispatch and the session to name the same scope."""
-    return stanbic_voice_enabled(userdata) and stanbic_voice_enabled({
+    tester = str(metadata.get("tester_key") or "").strip().lower()
+    return bool(tester and tester.endswith("@example.invalid") and tester == caller_key(userdata)) and stanbic_voice_enabled(userdata) and stanbic_voice_enabled({
         "business_id": metadata.get("business_id"),
         "agent_config_id": metadata.get("agent_id"),
     })
@@ -375,7 +377,12 @@ async def check_voice_enrollment(ctx: RunContext) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.exception("[STANBIC] enrollment check failed")
         return {"status": "failed", "reason": str(exc)}
+    if result.get("http_status") != 200:
+        return {"status": "failed", "reason": "enrollment_status_unavailable"}
     enrolled = bool(result.get("enrolled"))
+    if "stanbic_enrollment_open" not in userdata:
+        userdata["stanbic_enrollment_open"] = not enrolled
+        userdata["stanbic_enrollment_samples"] = 0
     userdata["stanbic_voice_status"] = {
         "enrolled": enrolled,
         "matched": None,
@@ -427,11 +434,16 @@ async def capture_voice_sample(ctx: RunContext) -> dict:
     tap = _tap(userdata)
     if not key:
         return {"status": "failed", "reason": "no_caller_key"}
+    if not userdata.get("stanbic_enrollment_open"):
+        return {"status": "blocked", "reason": "enrollment_not_authorized"}
     if tap is None:
         return {"status": "failed", "reason": "no_audio_tap"}
     wav_bytes = tap.wav_bytes(CAPTURE_SECONDS)
     if not wav_bytes:
         return {"status": "failed", "reason": "no_caller_audio"}
+    digest = hashlib.sha256(wav_bytes).digest()
+    if digest in userdata.setdefault("stanbic_enrollment_audio_digests", set()):
+        return {"status": "blocked", "reason": "repeated_audio"}
     try:
         result = await _sidecar_enroll(key, wav_bytes)
     except Exception as exc:  # noqa: BLE001
@@ -442,6 +454,10 @@ async def capture_voice_sample(ctx: RunContext) -> dict:
             "status": "failed",
             "reason": result.get("detail") or "enroll_failed",
         }
+    userdata["stanbic_enrollment_audio_digests"].add(digest)
+    userdata["stanbic_enrollment_samples"] += 1
+    if userdata["stanbic_enrollment_samples"] >= 3:
+        userdata["stanbic_enrollment_open"] = False
     logger.info(
         "[STANBIC] voice sample enrolled prints=%s",
         result.get("prints"),

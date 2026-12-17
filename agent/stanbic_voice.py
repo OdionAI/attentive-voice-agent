@@ -22,6 +22,7 @@ from collections import deque
 from typing import Any
 
 import aiohttp
+from .voice_handoff import record_attempt
 from livekit.agents import RunContext, function_tool, stt
 from livekit.agents.types import (
     DEFAULT_API_CONNECT_OPTIONS,
@@ -513,6 +514,7 @@ async def get_account_details(ctx: RunContext) -> dict:
         "[STANBIC] voice verify matched=%s score=%s threshold=%s",
         matched, verify.get("score"), verify.get("threshold"),
     )
+    record_attempt(userdata, wav_bytes, verify, matched)
     if not matched:
         return {
             "status": "blocked",

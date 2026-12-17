@@ -1,4 +1,5 @@
 import json
+from agent.voice_handoff import handoff_fields
 import logging
 import os
 import re
@@ -525,6 +526,7 @@ class SalonAgent(Agent):
                         title="Transferred to human",
                         body=reason_summary or None,
                         payload={
+                            **handoff_fields(session_userdata),
                             "handoff_kind": "human_handoff",
                             "reason_summary": reason_summary or None,
                             "transfer_mode": "sip_bridge",

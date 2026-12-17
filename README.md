@@ -532,3 +532,8 @@ Keep it aligned with:
 
 See the [isolated browser test runbook](docs/stanbic-restore-investigation-20261217.md)
 for the test-only issuer, deployment dependencies, verification limits and rollback.
+
+See the [Stanbic handoff and evaluation plan](docs/stanbic-client-plan.md).
+Only explicit completed voice mismatches count. A successful aicc_handoff
+may include voice_review with mismatches and later_match. The isolated
+browser worker still cannot place a real transfer. Test handoffs use mocks.

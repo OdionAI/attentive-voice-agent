@@ -1,54 +1,54 @@
-# Stanbic isolated restore investigation — 2026-12-17
+# Stanbic private browser test
 
-Status: investigation and implementation preparation only. No restored agent has
-been deployed or verified. Do not use the historical Ava demo as the Yinka test.
+This is a candidate. No Huawei rollout or production change has occurred.
+The December Yinka configuration is version 2, English Odion TTS voice nneka.
+No KB or SIP routes were attached. The saved transfer tool is intentionally
+excluded. The historical Ava deployment is separate. Never reuse its IDs.
+The December worker used 0.55 per verification. Keep the 0.72 guard for
+15 seconds after a background mismatch. These thresholds have not been
+calibrated for real users.
 
-The archived Stanbic source business is `a79a0f6a-93f0-4db2-aa4b-cb438ab59c2d`;
-Yinka is `cbd358fa-b384-491d-97de-74d93e475389`, public ID `agt_a87d581325`.
-These are source identifiers, not destination records. The isolated scratch
-database showed an active agent requiring voice authentication, two config
-versions, Nneka English TTS, one active transfer tool, no saved SIP routes and
-no knowledge-base attachments. The transfer tool must remain disabled for this
-test. Identify and verify the destination business and generate new IDs before
-importing any allowlisted configuration.
+The issuer maps each unique random invitation to a synthetic tester. Generate
+at least 32 random bytes per tester. Keep only comma-separated SHA-256 hex
+digests in INVITATION_SHA256. Removing a digest stops future issuance but
+does not end an open call. The server issues a 90-second room token on
+consent, with one explicit dispatch and microphone publishing. Keep the
+issuer accessible only through an authenticated SSH forward. BROWSER_ORIGIN
+must equal the local origin, e.g. http://127.0.0.1:18431. Set BROWSER_LIVEKIT_URL
+to a browser-reachable private test LiveKit with working ICE. An SSH HTTP
+forward alone does not carry WebRTC media.
 
-The December archived worker module differs from PR #329: the PR retains a
-recent-background-mismatch guard before account details, absent from the archived
-module. Preserve that protection and test fail-closed behavior. The archived
-sidecar modules match PR #328 byte for byte. The archived worker main differs
-substantially from current `dev`; do not replace the current main wholesale.
+The worker consumes only private dispatch claims and a mounted configuration.
+It skips the shared conversation, billing, recording and tool initialization.
+Use distinct new STANBIC_TEST_BUSINESS_ID and STANBIC_VOICE_AGENT_IDS (one
+agent UUID) in worker.env and issuer.env. Give both only test LIVEKIT_API_KEY
+and LIVEKIT_API_SECRET. Set LIVEKIT_URL and isolated speech and model provider
+settings in worker.env. Never copy a shared env file. Supply config.json with
+matching business_id, agent_id, instructions, tts_provider, tts_voice_id,
+tts_language_scope and tts_language_hint. Confirm the name before creation.
+The demo does not support subsequent renaming. Supply only the two ONNX files
+in models and the dashboard's livekit-client.umd.js under TEST_DIR.
 
-The existing Lagos shared runtime, staging Python worker and Wema Python worker
-have the same configured LiveKit endpoint. The Wema worker has an existing
-Stanbic bind mount and the shared voice-auth endpoint; those are not isolated
-test resources. A dedicated worker must use an explicit unique dispatch name,
-reject all other tenant and agent IDs, and use its own sidecar and storage.
-Confirm private browser authentication, separate credentials, isolated service
-dependencies and a GitHub-driven deployment target before any rollout. Do not
-change the shared workers, gateway, SIP routes or dashboard dispatch defaults.
+Build deployment/stanbic/Dockerfile from the exact GitHub revision. The
+Compose template requires TEST_DIR and STANBIC_IMAGE pointing to that
+immutable build. No existing release workflow targets this project. Do not
+invoke shared Lagos, Wema or staging workflows. Before any rollout confirm
+the test-only LiveKit, provider credentials, network and tenant assignment.
+Use a fresh private-state volume on first deployment. For rollback of a
+future test deployment, with the same TEST_DIR and STANBIC_IMAGE, run
 
-The source exports were inspected only in a temporary Docker Postgres container
-with network disabled and an in-memory database. No historical customer data or
-voiceprints are to be migrated. A private test URL is not yet available.
+```sh
+docker compose -p stanbic-yinka-private -f deployment/stanbic/compose.yaml down
+```
 
-The candidate requires matching business and agent IDs in session and
-server-created dispatch metadata, and defaults the demo-account HTTP routes
-off. This is not proof of access control: the browser token/dispatch issuer
-must authenticate testers and prove that clients cannot forge dispatch metadata
-or enroll as another tester. The restored account-create tool does not reveal
-existing account details or change an existing name without verification.
-Enrollment ownership, replay resistance, audio quality, sidecar isolation,
-startup and full real-call behavior remain unverified. Do not deploy this
-candidate until those controls and a dedicated release path are in place.
+This preserves the test volume. Never remove shared resources. No cloud
+rollback is needed for the local checks.
 
-Huawei IAM and ECS read-only checks on 2026-12-17 confirmed that the
-`odion-huawei-cloud` account's `af-south-1` project contains both
-`attentive-lagos-jump` and `attentive-lagos-server`. This establishes cloud
-account ownership of the host, not ownership of a destination business or a
-safe test deployment path. The current public browser issuer does not provide
-the tester-bound dispatch metadata this candidate requires.
-
-The candidate rejects previously enrolled testers attempting to enroll again,
-duplicate audio within a session, and silence at the test sidecar. It does not
-yet provide atomic protection against concurrent enrollment sessions or a
-general replay/liveness guarantee. Those remain release blockers.
+Browser validation used a local LiveKit server, Chrome synthetic microphone
+and a test participant invoking the four tools directly. Three captures,
+recognition in a second room, zero balance and exact replay denial passed.
+The SQLite write lock serializes competing rooms. A different room can
+restart an incomplete enrollment after 15 minutes. Completed profiles lock
+after three samples. Exact PCM reuse detection cannot establish liveness.
+Real dialogue, interruption, speech providers and cloud deployment remain
+unverified. Run python -m unittest discover -s tests from the repo root.

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 from agent import stanbic_voice as stanbic
-from agent import voice_enroll_http
+from agent import stanbic_http as voice_enroll_http
 
 
 class StanbicIsolationTests(unittest.TestCase):
@@ -28,8 +28,8 @@ class StanbicIsolationTests(unittest.TestCase):
 
     def test_demo_routes_disabled_by_default(self):
         with patch.dict("os.environ", {}, clear=True):
-            paths = {route.resource.canonical for route in voice_enroll_http.create_app().router.routes()}
-            self.assertNotIn("/v1/demo/accounts", paths)
+            with self.assertRaises(RuntimeError):
+                voice_enroll_http.create_app()
         with patch.dict("os.environ", {"STANBIC_TEST_DEMO_ACCOUNTS": "true"}, clear=True):
             paths = {route.resource.canonical for route in voice_enroll_http.create_app().router.routes()}
             self.assertIn("/v1/demo/accounts", paths)
@@ -115,3 +115,62 @@ class StanbicDetailsTests(unittest.IsolatedAsyncioTestCase):
             result = await stanbic.get_account_details._func(ctx)
             self.assertEqual(result["status"], "blocked")
             get_account.assert_not_awaited()
+
+
+class EnrollmentTransactionTests(unittest.TestCase):
+    def test_racing_rooms_and_partial_enrollment(self):
+        import concurrent.futures
+        import numpy as np
+        from agent import stanbic_store as store
+
+        key = "a" * 32 + "@example.invalid"
+        samples = np.arange(64, dtype=np.float32)
+        rooms = ["stanbic-" + c * 32 for c in "ab"]
+
+        def attempt(room):
+            try:
+                store.capture(key, room, samples, 16000)
+                return room
+            except ValueError as error:
+                self.assertIn("already in progress", str(error))
+
+        with tempfile.TemporaryDirectory() as root, patch.dict(
+            "os.environ", {"VOICE_AUTH_DIR": root, "VOICE_AUTH_EMBEDDER": "wema"}, clear=True
+        ), patch.object(store.va, "embed_pcm", return_value=samples), patch.object(
+            store.va, "_wema_engine", return_value=SimpleNamespace(model_tag=lambda: "test")
+        ):
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                winners = list(filter(None, pool.map(attempt, rooms)))
+            self.assertEqual(len(winners), 1)
+            self.assertFalse(store.complete(key))
+            for offset in [1, 2]:
+                store.capture(key, winners[0], samples + offset, 16000)
+            self.assertTrue(store.complete(key))
+            with self.assertRaisesRegex(ValueError, "locked"):
+                store.capture(key, winners[0], samples + 3, 16000)
+            self.assertFalse(store.reserve_verification(samples))
+            self.assertTrue(store.reserve_verification(samples + 4))
+            self.assertFalse(store.reserve_verification(samples + 4))
+
+
+class IssuerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_room_grants_and_fixed_dispatch(self):
+        import hashlib
+        import jwt
+        from deployment.stanbic.issuer import app, DISPATCH
+        code = "a" * 48
+        origin = "http://127.0.0.1:18431"
+        secret = "s" * 48
+        settings = dict(BROWSER_ORIGIN=origin, INVITATION_SHA256=hashlib.sha256(code.encode()).hexdigest(),
+                        LIVEKIT_API_KEY="test", LIVEKIT_API_SECRET=secret,
+                        STANBIC_TEST_BUSINESS_ID="tenant", STANBIC_VOICE_AGENT_IDS="agent",
+                        BROWSER_LIVEKIT_URL="ws://127.0.0.1:18432")
+        async with TestClient(TestServer(app(settings))) as client:
+            self.assertEqual((await client.post("/session", data=code)).status, 403)
+            headers = {"Origin": origin}
+            self.assertEqual((await client.post("/session", headers=headers, data="invalid")).status, 401)
+            response = await client.post("/session", headers=headers, data=code)
+            claims = jwt.decode((await response.json())["token"], secret, algorithms=["HS256"])
+            self.assertEqual(claims["video"]["canPublishSources"], ["microphone"])
+            self.assertFalse(claims["video"]["canUpdateOwnMetadata"])
+            self.assertEqual([a["agentName"] for a in claims["roomConfig"]["agents"]], [DISPATCH])

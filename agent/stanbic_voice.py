@@ -80,9 +80,9 @@ def voice_sidecar_url() -> str:
 def stanbic_verify_threshold() -> float:
     """Demo-scoped voice-match threshold (does NOT touch the Wema gate)."""
     try:
-        return float(os.getenv("STANBIC_VOICE_VERIFY_THRESHOLD") or "0.65")
+        return float(os.getenv("STANBIC_VOICE_VERIFY_THRESHOLD") or "0.55")
     except ValueError:
-        return 0.65
+        return 0.55
 
 
 def caller_key(userdata: dict[str, Any]) -> str:
@@ -230,7 +230,7 @@ async def _sidecar_status(key: str) -> dict[str, Any]:
             return payload
 
 
-async def _sidecar_enroll(key: str, wav_bytes: bytes) -> dict[str, Any]:
+async def _sidecar_enroll(key: str, wav_bytes: bytes, room: str) -> dict[str, Any]:
     url = f"{voice_sidecar_url()}/v1/voice-auth/enroll"
     form = aiohttp.FormData()
     form.add_field("key", key)
@@ -238,7 +238,7 @@ async def _sidecar_enroll(key: str, wav_bytes: bytes) -> dict[str, Any]:
         "audio", wav_bytes, filename="caller.wav", content_type="audio/wav"
     )
     async with aiohttp.ClientSession() as session:
-        async with session.post(url, data=form, timeout=aiohttp.ClientTimeout(total=60)) as resp:
+        async with session.post(url, data=form, headers={"X-Stanbic-Room": room}, timeout=aiohttp.ClientTimeout(total=60)) as resp:
             payload = await resp.json()
             payload["http_status"] = resp.status
             return payload
@@ -379,15 +379,13 @@ async def check_voice_enrollment(ctx: RunContext) -> dict:
         return {"status": "failed", "reason": str(exc)}
     if result.get("http_status") != 200:
         return {"status": "failed", "reason": "enrollment_status_unavailable"}
-    enrolled = bool(result.get("enrolled"))
+    if type(result.get("enrolled")) is not bool:
+        return {"status": "failed", "reason": "invalid_status"}
+    enrolled = result["enrolled"]
     if "stanbic_enrollment_open" not in userdata:
         userdata["stanbic_enrollment_open"] = not enrolled
         userdata["stanbic_enrollment_samples"] = 0
-    userdata["stanbic_voice_status"] = {
-        "enrolled": enrolled,
-        "matched": None,
-        "at": time.monotonic(),
-    }
+    userdata.setdefault("stanbic_voice_status", {})["enrolled"] = enrolled
     logger.info("[STANBIC] enrollment check enrolled=%s", enrolled)
     return {
         "status": "ok",
@@ -445,7 +443,7 @@ async def capture_voice_sample(ctx: RunContext) -> dict:
     if digest in userdata.setdefault("stanbic_enrollment_audio_digests", set()):
         return {"status": "blocked", "reason": "repeated_audio"}
     try:
-        result = await _sidecar_enroll(key, wav_bytes)
+        result = await _sidecar_enroll(key, wav_bytes, userdata.get("room_name", ""))
     except Exception as exc:  # noqa: BLE001
         logger.exception("[STANBIC] voice enroll failed")
         return {"status": "failed", "reason": str(exc)}
@@ -495,8 +493,9 @@ async def get_account_details(ctx: RunContext) -> dict:
             "voice_match": False,
             "reason": verify.get("detail") or "verify_failed",
         }
-    matched = bool(verify.get("matched"))
+    matched = verify.get("matched") is True
     score = float(verify.get("score") or 0.0)
+    matched = matched and stanbic_verify_threshold() <= score <= 1.00001
     # Continuous-validation gate: a recent background mismatch means the
     # voice speaking right now must clear a HIGHER bar to be trusted.
     if _recent_background_mismatch(userdata) and matched and score < STRONG_MATCH:

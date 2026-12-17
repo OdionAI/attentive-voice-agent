@@ -21,6 +21,7 @@ from livekit.agents import (
     InterruptionOptions,
     NOT_GIVEN,
     AgentServer,
+    Agent,
     AgentSession,
     JobContext,
     TurnHandlingOptions,
@@ -4399,11 +4400,62 @@ async def _wait_for_job_shutdown(ctx: JobContext) -> str:
     return await done
 
 
+async def _private_stanbic(ctx):
+    from pathlib import Path
+    from agent.stanbic_voice import build_stanbic_voice_tools, wrap_stt_with_voice_tap
+
+    claims = _job_metadata_from_ctx(ctx)
+    room = _room_name_from_ctx(ctx)
+    tester = claims.get("tester_key", "")
+    business = os.environ["STANBIC_TEST_BUSINESS_ID"]
+    agent = os.environ["STANBIC_VOICE_AGENT_IDS"]
+    if not (business and agent and claims.get("business_id") == business
+            and claims.get("agent_id") == agent and claims.get("room") == room
+            and re.fullmatch(r"stanbic-[a-f0-9]{32}", room)
+            and re.fullmatch(r"[a-f0-9]{32}@example.invalid", tester)):
+        raise RuntimeError("Invalid private dispatch")
+    config = json.loads(Path(os.environ["STANBIC_MANIFEST"]).read_text())
+    if (config["business_id"], config["agent_id"], config["tts_voice_id"]) != (business, agent, "nneka"):
+        raise RuntimeError("Wrong test configuration")
+    await ctx.connect()
+    caller = await asyncio.wait_for(ctx.wait_for_participant(), 30)
+    if caller.identity != tester.split("@")[0] or len(ctx.room.remote_participants) != 1:
+        raise RuntimeError("Wrong tester")
+    data = dict(business_id=business, agent_config_id=agent, end_user_id=tester,
+                room_name=room, language="en", runtime_overrides={})
+    speech = _build_stt_engine_for_language(language="en", userdata=data)
+    voice = _build_tts_engine_for_language(language="en", userdata=data,
+                                          active_agent_config=config, business_id=business)
+    session = AgentSession(stt=wrap_stt_with_voice_tap(speech, data), tts=voice,
+                           llm=_build_llm_for_language(language="en", userdata=data),
+                           userdata=data, vad=getattr(speech, "endpointing_vad", None),
+                           turn_handling=TurnHandlingOptions(
+                               interruption=InterruptionOptions(enabled=True, mode="vad", min_words=3, min_duration=0.6),
+                               endpointing=EndpointingOptions(min_delay=1.0, max_delay=2.5)))
+    async def cleanup(reason=""):
+        task = data.get("stanbic_voice_monitor_task")
+        if task:
+            task.cancel()
+    ctx.add_shutdown_callback(cleanup)
+    await session.start(agent=Agent(instructions=config["instructions"], tools=build_stanbic_voice_tools(data)),
+                        room=ctx.room, room_options=room_io.RoomOptions(delete_room_on_close=True))
+    session.generate_reply(instructions="Silently check_voice_enrollment and greet the caller according to the result.")
+    await _wait_for_job_shutdown(ctx)
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext):
     """
     Single entrypoint: start English or French agent based on AGENT_NAME.
     """
+    if AGENT_NAME == "sales-girl-agent-en-stanbic-private-v1":
+        if os.getenv("STANBIC_TEST_ISOLATED") != "true" or is_recording_enabled() or any(
+            os.getenv(k) for k in ("BILLING_HOOK_BASE_URL", "CONVERSATION_API_BASE_URL")
+        ):
+            raise RuntimeError("Unsafe test configuration")
+        return await _private_stanbic(ctx)
+    if os.getenv("STANBIC_TEST_ISOLATED") == "true":
+        raise RuntimeError("Incorrect private dispatch")
     if _is_en_agent_name(AGENT_NAME):
         userdata = await _init_session_userdata(ctx, language="en")
         active_agent_config = await _fetch_agent_runtime_config(userdata)

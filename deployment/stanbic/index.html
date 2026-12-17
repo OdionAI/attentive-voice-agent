@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yinka · Stanbic private test</title>
+<style>body{font:17px/1.55 system-ui;color:#12345c;background:#f5f8fd;margin:12vh auto;padding:24px;max-width:420px}input,button{font:inherit;border-radius:8px;padding:12px;border:1px solid #768fa9}button{background:#064aa6;color:white;display:block;margin:20px 0}input[type=password]{width:90%;margin-bottom:20px}</style>
+<main><small>STANBIC BANK · PRIVATE TEST</small><h1>Talk to Yinka</h1>
+<p>Use a made-up name. Only demo accounts are available.</p>
+<label>Invitation code<input type=password autocomplete=off id=code></label>
+<label><input type=checkbox id=consent> I agree to voice processing and storage of my test voiceprint for future calls.</label>
+<button id=call>Start call</button><p role=status id=notice></p></main>
+<script src="/sdk.js"></script><script>
+let room;
+const call=document.querySelector('#call'), notice=document.querySelector('#notice');
+call.onclick=async()=>{
+ if(room){await room.disconnect();return}
+ if(!document.querySelector('#consent').checked){notice.textContent='Confirm consent before starting.';return}
+ call.disabled=true;notice.textContent='Connecting…';
+ try{
+ const res=await fetch('/session',{method:'POST',body:document.querySelector('#code').value});
+ if(!res.ok)throw Error();
+ const {url,token}=await res.json();
+ const r=room=new LivekitClient.Room();
+ r.on('trackSubscribed',t=>{if(t.kind==='audio')document.body.append(t.attach())});
+ r.on('disconnected',()=>{document.querySelectorAll('audio').forEach(a=>a.remove());room=null;call.textContent='Start call';notice.textContent='Call ended.'});
+ await r.connect(url,token);await r.startAudio();await r.localParticipant.setMicrophoneEnabled(true);
+ call.textContent='End call';notice.textContent='Microphone on';
+ }catch{await room?.disconnect();room=null;notice.textContent='Could not connect. Check the invitation and microphone permission.'}
+ finally{call.disabled=false}
+}
+</script></html>

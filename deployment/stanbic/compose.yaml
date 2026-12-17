@@ -1,0 +1,50 @@
+name: stanbic-yinka-private
+services:
+  worker:
+    image: ${STANBIC_IMAGE:?immutable Stanbic image required}
+    env_file: ${TEST_DIR:?private configuration directory required}/worker.env
+    environment:
+      AGENT_NAME: sales-girl-agent-en-stanbic-private-v1
+      STANBIC_TEST_ISOLATED: "true"
+      STANBIC_VOICE_VERIFY_THRESHOLD: "0.55"
+      STANBIC_MANIFEST: /run/test/config.json
+      VOICE_AUTH_SIDECAR_URL: http://127.0.0.1:8098
+      LIVEKIT_RECORDING_ENABLED: "false"
+      CONVERSATION_API_BASE_URL: ""
+      BILLING_HOOK_BASE_URL: ""
+    volumes:
+      - ${TEST_DIR}/config.json:/run/test/config.json:ro
+    command: [python, main.py, start]
+    mem_limit: 1500m
+    cpus: 1
+  sidecar:
+    image: ${STANBIC_IMAGE}
+    network_mode: service:worker
+    command: [python, -m, agent.stanbic_http]
+    environment:
+      VOICE_AUTH_STORE: local
+      VOICE_AUTH_DIR: /state
+      VOICE_AUTH_MODEL_DIR: /models
+      VOICE_AUTH_EMBEDDER: wema
+      VOICE_AUTH_ONNX_THREADS: "1"
+      STANBIC_TEST_DEMO_ACCOUNTS: "true"
+    volumes:
+      - private-state:/state
+      - ${TEST_DIR}/models:/models:ro
+    mem_limit: 1g
+    cpus: 1
+  issuer:
+    image: ${STANBIC_IMAGE}
+    command: [python, -m, deployment.stanbic.issuer]
+    env_file: ${TEST_DIR}/issuer.env
+    environment:
+      LIVEKIT_CLIENT_JS: /sdk.js
+      ISSUER_BIND: 0.0.0.0
+    volumes:
+      - ${TEST_DIR}/livekit-client.umd.js:/sdk.js:ro
+    ports:
+      - "127.0.0.1:18431:18431"
+    mem_limit: 256m
+    cpus: 0.25
+volumes:
+  private-state:

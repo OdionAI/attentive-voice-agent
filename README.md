@@ -527,3 +527,13 @@ Update this README whenever changes affect:
 Keep it aligned with:
 
 - [`../SALES_GIRL_PLATFORM_STATUS.md`](/Users/woron/Documents/sales-girl/_generated_repos/SALES_GIRL_PLATFORM_STATUS.md)
+
+### Stanbic private test candidate
+
+See the [isolated browser test runbook](docs/stanbic-restore-investigation-20261217.md)
+for the test-only issuer, deployment dependencies, verification limits and rollback.
+
+See the [Stanbic handoff and evaluation plan](docs/stanbic-client-plan.md).
+Only explicit completed voice mismatches count. A successful aicc_handoff
+may include voice_review with mismatches and later_match. The isolated
+browser worker still cannot place a real transfer. Test handoffs use mocks.

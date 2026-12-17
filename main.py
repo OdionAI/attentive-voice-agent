@@ -61,6 +61,7 @@ from agent.billing_hooks import (
 from agent.agent_config_api import get_runtime_config as get_agent_runtime_config
 from agent import outbound_call_api
 from agent.dynamic_tools import build_dynamic_http_tools
+from agent.stanbic_voice import build_stanbic_voice_tools, stanbic_dispatch_authorized, wrap_stt_with_voice_tap
 from agent.wema_passkey_bridge import attach as attach_wema_passkey, before_tool as wema_before_tool, after_tool as wema_after_tool
 from agent.ops_api import (
     create_ticket as ops_create_ticket,
@@ -2097,6 +2098,8 @@ async def _init_session_userdata(ctx: JobContext, language: str) -> dict[str, An
     stable_session_id = _stable_id(room_name, prefix="sid", max_len=120)
     outbound_call: dict[str, Any] = {}
     outbound_call_ref = await _extract_outbound_call_ref_from_ctx(ctx)
+    if outbound_call_ref and os.getenv("STANBIC_TEST_ISOLATED", "").lower() == "true":
+        raise RuntimeError("Outbound calls are disabled on the Stanbic test worker")
     if outbound_call_ref:
         try:
             outbound_call = await outbound_call_api.claim_call(
@@ -3950,7 +3953,7 @@ def _build_session_for_language(
         ),
     )
     session_options: dict[str, Any] = {
-        "stt": stt_engine,
+        "stt": wrap_stt_with_voice_tap(stt_engine, userdata),
         "llm": session_llm,
         "userdata": userdata,
         "turn_handling": turn_handling,
@@ -4404,8 +4407,12 @@ async def entrypoint(ctx: JobContext):
     """
     Single entrypoint: start English or French agent based on AGENT_NAME.
     """
+    if os.getenv("STANBIC_TEST_ISOLATED", "").lower() == "true" and not _is_en_agent_name(AGENT_NAME):
+        raise RuntimeError("Stanbic test worker requires a named English dispatch")
     if _is_en_agent_name(AGENT_NAME):
         userdata = await _init_session_userdata(ctx, language="en")
+        if os.getenv("STANBIC_TEST_ISOLATED", "").lower() == "true" and not stanbic_dispatch_authorized(userdata, _job_metadata_from_ctx(ctx)):
+            raise RuntimeError("Rejected job outside the configured Stanbic test tenant and agent")
         active_agent_config = await _fetch_agent_runtime_config(userdata)
         business_use_case = _detect_business_use_case(
             active_agent_config=active_agent_config,
@@ -4500,6 +4507,7 @@ async def entrypoint(ctx: JobContext):
             pre_hook=wema_before_tool,
             result_hook=wema_after_tool,
         )
+        dynamic_tools = list(dynamic_tools or []) + build_stanbic_voice_tools(userdata)
         if dynamic_tools:
             logger.info(
                 "Registered dynamic runtime tools: %s",

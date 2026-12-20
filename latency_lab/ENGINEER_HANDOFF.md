@@ -14,8 +14,8 @@ Qwen-only defaults in the standalone lab's `.env.example`.
 
 | Repository | Revision / role |
 | --- | --- |
-| [sales-girl-voice-agent](https://github.com/OdionAI/sales-girl-voice-agent) | This handoff commit on `speculative-integration`; latest runtime change `585d92a` |
-| [sales-girl-dashboard](https://github.com/OdionAI/sales-girl-dashboard) | `c14ad11a9578b4aa3d12a8593551eeb4c76ac86e`; runtime `8efe1f8` plus setup docs/template |
+| [attentive-voice-agent](https://github.com/OdionAI/attentive-voice-agent) | This handoff commit on `speculative-integration`; latest runtime change `585d92a` |
+| [attentive-dashboard](https://github.com/OdionAI/attentive-dashboard) | `c14ad11a9578b4aa3d12a8593551eeb4c76ac86e`; runtime `8efe1f8` plus setup docs/template |
 
 The backend branch contains these checkpoints:
 
@@ -59,9 +59,9 @@ Do not recreate or regenerate the Wema prompt from memory.
 | Dependency | Local address | Source / requirement |
 | --- | --- | --- |
 | LiveKit | `ws://127.0.0.1:7880` | Running LiveKit server; real key/secret shared by dashboard and worker |
-| Auth/public-agent resolver | `http://127.0.0.1:8090` | `OdionAI/sales-girl-auth-service`, observed base `14dd1bfd1f43004afdd5f8369f70fbb76ff50824` |
-| Agent config | `http://127.0.0.1:8092` | `OdionAI/sales-girl-agent-config-service`, base `55a84767eba4a55fb6a1cce840fdb1e248731015` plus patch below |
-| Conversation / tickets | `http://127.0.0.1:8091` | `OdionAI/sales-girl-conversation-service`, observed base `2df5f45c4cb016070548aab4dea6aa6651fd7747` |
+| Auth/public-agent resolver | `http://127.0.0.1:8090` | `OdionAI/attentive-auth-service`, observed base `14dd1bfd1f43004afdd5f8369f70fbb76ff50824` |
+| Agent config | `http://127.0.0.1:8092` | `OdionAI/attentive-agent-config-service`, base `55a84767eba4a55fb6a1cce840fdb1e248731015` plus patch below |
+| Conversation / tickets | `http://127.0.0.1:8091` | `OdionAI/attentive-conversation-service`, observed base `2df5f45c4cb016070548aab4dea6aa6651fd7747` |
 | Banking connector | `http://127.0.0.1:8097` | Separate banking checkout described below, approved Wema development credentials |
 | Voice authentication | `http://127.0.0.1:8098` | Same separate checkout; ECAPA dependencies, local enrollment storage |
 | Billing / knowledge | Ports `8094` / `8095` | Existing platform services if exercising their features |
@@ -97,7 +97,7 @@ the same `wema_tools/`, `agent/voice_auth.py`, `agent/voice_enroll_http.py` and
 Use a separate checkout; these services are intentionally not copied into RVC:
 
 ```sh
-git clone --branch wema-bank-poc-tools https://github.com/OdionAI/sales-girl-voice-agent.git sales-girl-banking-services
+git clone --branch wema-bank-poc-tools https://github.com/OdionAI/attentive-voice-agent.git sales-girl-banking-services
 cd sales-girl-banking-services
 git checkout --detach 601e465032de148af392abdef801bdcc1c99cf1f
 ```
@@ -134,8 +134,8 @@ no voice evidence and should not pass protected tools.
 Keep existing apps intact and use fresh directories. GitHub access is required.
 
 ```sh
-git clone --branch speculative-integration https://github.com/OdionAI/sales-girl-voice-agent.git sales-girl-voice-agent-rvc-livekit
-git clone --branch speculative-integration https://github.com/OdionAI/sales-girl-dashboard.git sales-girl-dashboard-rvc-livekit
+git clone --branch speculative-integration https://github.com/OdionAI/attentive-voice-agent.git sales-girl-voice-agent-rvc-livekit
+git clone --branch speculative-integration https://github.com/OdionAI/attentive-dashboard.git sales-girl-dashboard-rvc-livekit
 ```
 
 Use the release SHAs supplied with this handoff if either branch has moved. Start
@@ -291,7 +291,7 @@ gRPC and Android SDK. Do not merge experimental orchestration into it implicitly
 ## Copyable coding-agent brief
 
 > Work on the RVC + LiveKit integration in `speculative-integration` of
-> OdionAI/sales-girl-voice-agent and OdionAI/sales-girl-dashboard, starting from
+> OdionAI/attentive-voice-agent and OdionAI/attentive-dashboard, starting from
 > the supplied release SHAs. Read `latency_lab/ENGINEER_HANDOFF.md` first. Use a
 > separate worktree and follow the documented dependency/configuration steps;
 > ask for missing private credentials and approved test data, never invent them.

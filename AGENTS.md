@@ -1,4 +1,4 @@
-# Agent workflow for sales-girl-voice-agent
+# Agent workflow for attentive-voice-agent
 
 ## Before editing
 

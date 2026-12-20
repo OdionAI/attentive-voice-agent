@@ -6,8 +6,8 @@ This branch is the working branch for the Wema Bank voice banking POC.
 
 - Branch name: `wema-bank-poc`
 - Baseline branch: `full-livekit-test`
-- Main implementation repo: `sales-girl-voice-agent`
-- Supporting UI repo, if needed: `sales-girl-dashboard`
+- Main implementation repo: `attentive-voice-agent`
+- Supporting UI repo, if needed: `attentive-dashboard`
 
 All Wema-specific implementation work should happen from this branch, not from
 `huawei-local-integration` or old temporary experiment folders.

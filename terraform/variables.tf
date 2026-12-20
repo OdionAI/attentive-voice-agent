@@ -39,7 +39,7 @@ variable "disk_size_gb" {
 variable "repo_url" {
   description = "GitHub repository URL (HTTPS)"
   type        = string
-  default     = "https://github.com/YOUR_ORG/sales-girl-voice-agent.git"
+  default     = "https://github.com/YOUR_ORG/attentive-voice-agent.git"
 }
 
 variable "repo_branch" {

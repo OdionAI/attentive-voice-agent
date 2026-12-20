@@ -24,9 +24,9 @@ Test one call at a time to avoid microphone contention or shared NPU contention.
 
 ## Isolation and revisions
 
-- Original voice checkout: `sales-girl-voice-agent`, branch `attentive-ios-sdk`,
+- Original voice checkout: `attentive-voice-agent`, branch `attentive-ios-sdk`,
   checkpoint `d7b639c`. Existing worker PID 99661; health port 8188.
-- Original dashboard: ` sales-girl-dashboard` (leading space), port 3000.
+- Original dashboard: ` attentive-dashboard` (leading space), port 3000.
   Its existing uncommitted work was not changed.
 - New voice checkout: `sales-girl-voice-agent-speculative-main`, branch
   `codex/speculative-main-app`, engineer commit `1bb260b`.

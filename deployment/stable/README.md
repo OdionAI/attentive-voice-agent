@@ -113,7 +113,7 @@ installer never reloads Nginx, but model processes consume NPUs immediately
 when started.
 
 1. Check out branch `stable` in this repository and in
-   `OdionAI/sales-girl-dashboard`.
+   `OdionAI/attentive-dashboard`.
 2. Restore `/data/models/Qwen3-ASR-1.7B`,
    `/data/models/Qwen3-TTS-12Hz-1.7B-Base`, and
    `/data/models/Qwen3.8-27B-w8a8` from private storage with paths preserved.

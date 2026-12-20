@@ -207,7 +207,7 @@ SDK remain later roadmap items; do not add them to this latency comparison.
 
 ## Source map
 
-- Original orchestration: ../sales-girl-voice-agent/main.py,
+- Original orchestration: ../attentive-voice-agent/main.py,
   _build_session_for_language and session lifecycle/recording helpers.
 - RVC orchestration: pipeline.py audio, on_partial, on_final,
   _stream_llm_and_tts, _commit_attempt_text and _cancel_attempt.

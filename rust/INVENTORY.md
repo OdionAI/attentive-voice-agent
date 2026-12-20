@@ -4,7 +4,7 @@
 
 This is the original source inventory. Native worker and queue-layer follow-up status is recorded in [NATIVE_GAPS.md](NATIVE_GAPS.md); the original deferred rows below describe the full conversation runtime, not the newly tested infrastructure subset.
 
-Baseline: `d3f90112d00c38868748b3101ae156e70d299313`, latest merged PR [#139](https://github.com/OdionAI/sales-girl-voice-agent/pull/139), fetched 2026-10-30. User approved latest GitHub PR instead of production inspection. This is a source baseline, not a claim about the running container. Branch `codex/sg-voice-rust-prototype` starts at this same commit. Python reference is an isolated detached checkout at `/private/tmp/sg-voice-python-reference-d3f90112`.
+Baseline: `d3f90112d00c38868748b3101ae156e70d299313`, latest merged PR [#139](https://github.com/OdionAI/attentive-voice-agent/pull/139), fetched 2026-10-30. User approved latest GitHub PR instead of production inspection. This is a source baseline, not a claim about the running container. Branch `codex/sg-voice-rust-prototype` starts at this same commit. Python reference is an isolated detached checkout at `/private/tmp/sg-voice-python-reference-d3f90112`.
 
 11,907 top-level latency_lab Python lines; 39 test modules, 8,906 test lines. Source hashes and exact symbol lines are in `artifacts/source-manifest.json`. No vendor, UI or SDK source was translated.
 

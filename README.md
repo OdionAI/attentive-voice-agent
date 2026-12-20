@@ -40,10 +40,10 @@ This does not recover an empty ASR transcript. See
 This worker talks to:
 
 - LiveKit
-- `sales-girl-agent-config-service`
-- `sales-girl-conversation-service`
-- `sales-girl-billing-service`
-- `sales-girl-knowledge-service`
+- `attentive-agent-config-service`
+- `attentive-conversation-service`
+- `attentive-billing-service`
+- `attentive-knowledge-service`
   - runtime business-knowledge lookup scoped to the agent's attached
     `knowledge_base_ids`
 

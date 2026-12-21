@@ -80,6 +80,16 @@ def main():
         if (bank_env.get('WEMA_SANDBOX_AIRTIME_AUTO_APPROVE') != '1'
                 or bank_env.get('WEMA_SANDBOX_BUSINESS_ID', '').replace('-', '').lower() != 'a0c8cda23b464ee0898c48f9a4d3a444'):
             raise RuntimeError('Demo narration requires the approved Wema sandbox connector')
+        # Reuse the connector's approved dev origin, never a customer-supplied URL.
+        origin = run('docker', 'exec', bank['Id'], 'python', '-B', '-c',
+                     'from wema_tools.live_bank import LiveBank, DOCUMENTED_BASE_URLS; '
+                     'base = LiveBank().base_urls["transfers"]; '
+                     'assert base == DOCUMENTED_BASE_URLS["transfers"]; print(base)')
+        if not origin.startswith('https://') or not origin.endswith('.apps.alatarodev.westeurope.aroapp.io'):
+            raise RuntimeError('Unexpected Wema transfer sandbox')
+        worker_env['WEMA_SAVED_TRANSFER_ORIGIN'] = origin
+    else:
+        worker_env.pop('WEMA_SAVED_TRANSFER_ORIGIN', None)
     if options.airtime_demo is not None:
         worker_env['WEMA_DEV_AIRTIME_DEMO'] = '1' if demo else '0'
         worker_env['WEMA_DEV_TRANSACTION_DEMO'] = '1' if demo else '0'

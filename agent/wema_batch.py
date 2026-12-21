@@ -38,10 +38,27 @@ def normalize(text):
     return _normalize_realtime_transcript(raw, language="en", model="Qwen3-ASR")
 
 
+# Join only a trailing, incomplete purchase request. Keep "time" literal
+# outside this context (including "what time" and "buy time to think").
+_BUY = re.compile(r"\b(?:i (?:want to|need to|would like to|wanna)|i'd like to|can (?:you|i)|please) buy[ .!?]*$", re.I)
+_TIME = re.compile(r"^(?:(?:yeah|yes|uh|um|okay)[ ,.]*)*(?:air\s*)?time[ .!?]*$", re.I)
+
+
+def purchase_text(text, prefix=""):
+    if prefix and _TIME.fullmatch(text):
+        return prefix.rstrip(" .,!?") + " airtime."
+    if prefix:
+        text = prefix.rstrip(" .,!?") + " " + text
+    return re.sub(r"\b(buy|purchase|recharge) (?:air )?time(?=[.!?, ]*$| for (?:my (?:line|number|phone)|me)\b)",
+                  r"\1 airtime", text, flags=re.I)
+
+
 class EnglishStream(_OdionRealtimeSTTStream):
     """No idle WebSocket. Switch once to realtime for failed batches or long speech."""
 
     def __init__(self, **kwargs):
+        self._purchase_timer = None
+        self._purchase_prefix = ""
         self._preview = None
         self._batch_final = True
         self._ws = None
@@ -62,6 +79,8 @@ class EnglishStream(_OdionRealtimeSTTStream):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._cancel_number_flush()
+            if self._purchase_timer is not None:
+                self._purchase_timer.cancel()
             await self._stop_preview()
             if self._ws is not None:
                 await self._ws.close()
@@ -74,6 +93,13 @@ class EnglishStream(_OdionRealtimeSTTStream):
         if self._ws is not None:
             await self._receive_events(self._ws)
 
+    def _hold_checkin(self):
+        activity = getattr(self._odion_stt, "_wema_activity", None)
+        if activity is not None:
+            # Refresh while receiving speech frames and through the bounded
+            # final request. A dead stream cannot hold the timer indefinitely.
+            activity["hold_until"] = time.monotonic() + 3.0
+
     async def _endpoint_on_silence(self) -> None:
         assert self._endpointing_vad_stream is not None
         chunk_size = ODION_STT_REALTIME_SAMPLE_RATE * 2 * ODION_STT_REALTIME_CHUNK_MS // 1000
@@ -82,6 +108,7 @@ class EnglishStream(_OdionRealtimeSTTStream):
         async for event in self._endpointing_vad_stream:
             if event.type == vad.VADEventType.START_OF_SPEECH:
                 self._vad_speech_active = True
+                self._hold_checkin()
                 self._cancel_number_flush()
                 pending.clear()
                 for frame in event.frames:
@@ -96,6 +123,7 @@ class EnglishStream(_OdionRealtimeSTTStream):
             if event.type == vad.VADEventType.INFERENCE_DONE:
                 if not self._vad_speech_active:
                     continue
+                self._hold_checkin()
                 for frame in event.frames:
                     pending.extend(_audio_frame_bytes(frame))
                 if self._batch_final:
@@ -118,7 +146,12 @@ class EnglishStream(_OdionRealtimeSTTStream):
                 continue
 
             self._vad_speech_active = False
-            await self._finish_utterance(pending)
+            self._hold_checkin()
+            self._finalizing_purchase = True
+            try:
+                await self._finish_utterance(pending)
+            finally:
+                self._finalizing_purchase = False
             logger.info(
                 "Odion realtime STT finalized utterance after %.1fms silence",
                 getattr(event, "silence_duration", ODION_STT_REALTIME_ENDPOINTING_SILENCE_SECONDS)
@@ -128,7 +161,12 @@ class EnglishStream(_OdionRealtimeSTTStream):
         self._vad_events_drained = True
         if self._vad_speech_active:
             self._vad_speech_active = False
-            await self._finish_utterance(pending)
+            self._hold_checkin()
+            self._finalizing_purchase = True
+            try:
+                await self._finish_utterance(pending)
+            finally:
+                self._finalizing_purchase = False
         if self._ws is None:
             self._ws_ready.set()  # Batch-only input drained without a socket.
         elif self._input_ended and not self._generation_has_audio:
@@ -210,6 +248,31 @@ class EnglishStream(_OdionRealtimeSTTStream):
             self._raw_transcript
         )
         transcript = normalize(raw_transcript)
+        timer = getattr(self, "_purchase_timer", None)
+        if timer is not None:
+            timer.cancel()
+            self._purchase_timer = None
+            transcript = purchase_text(transcript, self._purchase_prefix)
+            self._purchase_prefix = ""
+        elif _BUY.search(transcript):
+            self._purchase_prefix = transcript
+            self._raw_transcript = self._last_interim = ""
+            self._purchase_timer = asyncio.get_running_loop().call_later(1.8, self._flush_purchase)
+            return
+        else:
+            transcript = purchase_text(transcript)
+        self._emit_final(transcript)
+
+    def _flush_purchase(self):
+        if self._vad_speech_active or getattr(self, "_finalizing_purchase", False):
+            self._purchase_timer = asyncio.get_running_loop().call_later(0.25, self._flush_purchase)
+            return
+        self._purchase_timer = None
+        text, self._purchase_prefix = self._purchase_prefix, ""
+        if text:
+            self._emit_final(text)
+
+    def _emit_final(self, transcript):
         if self._odion_stt.number_capture_mode and _count_spoken_digits(transcript):
             buffer = (
                 str(getattr(self._odion_stt, "_number_buffer", "") or "") + " " + transcript

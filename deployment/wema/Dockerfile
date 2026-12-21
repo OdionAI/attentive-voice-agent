@@ -11,3 +11,4 @@ COPY latency_lab/passkey.py /app/latency_lab/passkey.py
 COPY agent/wema_speech.py /app/agent/wema_speech.py
 COPY agent/wema_batch.py /app/agent/wema_batch.py
 COPY agent/wema_transfer.py /app/agent/wema_transfer.py
+COPY agent/wema_media.py /app/agent/wema_media.py

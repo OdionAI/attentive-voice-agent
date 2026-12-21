@@ -47,7 +47,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_restored_flow_acknowledges_and_targets_the_signed_in_caller(self):
         result = await self.prepare_and_start()
         self.assertEqual(result['status'], 'ceremony_started')
-        self.assertEqual(self.spoken, ['Alright, let me work on that now.'])
+        self.assertEqual(self.spoken, ['Alright, let me work on that now.',
+                                       'Please check your phone and approve with Face ID.'])
         self.assertIsNone(self.bridge.progress)
         ceremony, options = self.packets[0]
         self.assertEqual(ceremony['type'], 'fido2_ceremony')
@@ -271,7 +272,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.prepare_and_start()
         await self.bridge.before('wema_execute_prepared', {'operation_id': 'op-1'})
         await self.bridge.result('wema_execute_prepared', {'data': {'reason': 'passkey_required', 'operation_id': 'op-1'}}, {})
-        self.assertEqual(len(self.spoken), 1)
+        self.assertEqual(len(self.spoken), 2)
         self.assertEqual(len(self.packets), 1)
 
     async def test_non_wema_agent_does_not_attach(self):

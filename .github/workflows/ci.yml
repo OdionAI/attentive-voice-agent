@@ -106,6 +106,21 @@ jobs:
       - name: Verify native registration and health across reconnect
         run: bash deployment/lagos/test-native-runtime.sh sg-rvc-native:ci
 
+      - name: Export isolated Access Bank candidate
+        if: github.event_name == 'pull_request' && github.head_ref == 'task/access-teni-cases-1221' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          docker save sg-rvc-native:ci | gzip -1 > "$RUNNER_TEMP/access-teni.tar.gz"
+          docker image inspect --format '{{.Id}}' sg-rvc-native:ci > "$RUNNER_TEMP/access-teni.image"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.head_ref == 'task/access-teni-cases-1221' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: access-teni-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/access-teni.tar.gz
+            ${{ runner.temp }}/access-teni.image
+          retention-days: 2
+          if-no-files-found: error
+
   native-worker:
     needs: [changes, rust-tests, native-image]
     if: always()

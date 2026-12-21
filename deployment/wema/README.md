@@ -153,3 +153,8 @@ call. No transfer is retried automatically.
 On a new device ceremony the worker queues the Face ID instruction once and
 suppresses the model's automatic post-tool response. The bridge speaks the
 actual outcome. Keep the Wema worker's passkey and demo flags unchanged.
+
+The Wema worker's LiveKit 1.9.1 ToolResult keeps the operation ID in history
+without requesting a generated readback. Speak the reviewed preview directly,
+with the last four recipient and source digits individually. A missing or
+mismatched preview must not leave an executable transfer.

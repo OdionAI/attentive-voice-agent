@@ -57,7 +57,7 @@ class DynamicHttpToolsTests(unittest.IsolatedAsyncioTestCase):
         with patch("agent.dynamic_tools.invoke_dynamic_http_tool", side_effect=invoke):
             result = await tools[0](ctx=ctx, raw_arguments={"operation_id": "op-1"})
         self.assertEqual(events, ["acknowledgement", "connector", "ceremony"])
-        self.assertEqual(result["status"], "ceremony_started")
+        self.assertIsNone(result, "the bridge owns approval speech")
 
     async def test_dynamic_post_tool_executes_and_returns_json_payload(self) -> None:
         tools = build_dynamic_http_tools(

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from livekit.agents import RunContext, function_tool
+from livekit.agents import RunContext, StopResponse, function_tool
 
 from .tool_schema_compat import strictify_schema_for_groq
 
@@ -473,7 +473,7 @@ def build_dynamic_http_tools(
 
         async def _call_dynamic_http_tool(
             ctx: RunContext, raw_arguments: dict[str, Any], _tool: dict[str, Any] = tool
-        ) -> dict[str, Any]:
+        ) -> dict[str, Any] | None:
             current_name = str(_tool.get("name") or "").strip()
             if not _is_tool_enabled(ctx, current_name):
                 return _failure_payload(
@@ -482,9 +482,15 @@ def build_dynamic_http_tools(
                 )
             if pre_hook is not None:
                 try:
-                    await pre_hook(ctx, current_name, raw_arguments)
+                    early = await pre_hook(ctx, current_name, raw_arguments)
+                    if isinstance(early, dict):
+                        return early
+                except StopResponse:
+                    return None
                 except Exception:
                     logger.exception("[TOOL] pre hook failed name=%s", current_name)
+                    if current_name in {"wema_prepare_transfer", "wema_execute_prepared", "wema_list_transfer_banks"}:
+                        return _failure_payload(current_name, "I couldn't verify those details. Please try again.")
             result = await invoke_dynamic_http_tool(
                 tool=_tool,
                 raw_arguments=raw_arguments if isinstance(raw_arguments, dict) else {},

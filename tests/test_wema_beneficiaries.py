@@ -217,3 +217,61 @@ class SavedTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await before_tool(self.ctx, EXEC, {"operation_id": op}))["status"], "blocked")
             self.assertFalse(self.bridge.operations)
         self.bridge.post.assert_not_called()
+
+    def rvc(self, **changes):
+        import base64
+        import hmac
+        import time
+        import uuid
+
+        def encode(data):
+            return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+        bootstrap = dict(aud="odion-rvc-tools", exp=time.time() + 120, nonce=str(uuid.uuid4()))
+        room = self.ctx.room
+        room.name = "rvc-livekit-test"
+        self.profile.identity = "voice_assistant_user_test"
+        meta = dict(end_user_id="sdk_caller", business_id=WEMA_BUSINESS, config_agent_id=saved.SAW,
+                    wema_context={"customer_id": "Rtest"})
+        self.profile.metadata = json.dumps(meta)
+        claims = {**bootstrap, **meta, "voice_auth_owner": meta["end_user_id"],
+                  "room_name": room.name, "participant_identity": self.profile.identity, **changes}
+        key = hmac.digest(b"test-service-token", b"odion-rvc-session-v1", "sha256")
+        body = encode(json.dumps(claims).encode())
+        signature = encode(hmac.digest(key, body.encode(), "sha256"))
+        self.ctx.job = Obj(metadata=json.dumps({"session_token": body + "." + signature}))
+        with patch.dict(os.environ, AGENT_CONFIG_SERVICE_TOKEN="test-service-token"):
+            saved.bind_dispatch(self.bridge)
+
+    async def test_rvc_david(self):
+        self.rvc()
+        self.fetch.return_value = [dict(ROW, destinationAccountName="David Example")]
+        self.preview.update(recipient_name="David Example")
+        self.say("I want to send money to David")
+        await self.call(recipient_name="David")
+        self.fetch.assert_awaited_once_with("Rtest")
+        self.assertEqual(self.session.say.call_args.args[0], saved.ASK_AMOUNT)
+        self.say("Two thousand naira")
+        self.preview.update(amount="2000")
+        self.assertEqual((await self.call(recipient_name="David", amount="2000"))["status"], "prepared")
+        self.profile.identity = "another"
+        self.say("Yes")
+        self.assertEqual((await self.confirm())["status"], "blocked")
+
+    async def test_wrong_dispatch_or_web_contact(self):
+        self.say("Send 5000 to Ada")
+        for change in (dict(room_name="other"), dict(participant_identity="other"), dict(exp=0),
+                       dict(wema_context={"customer_id":"different"}), dict(business_id="other"),
+                       dict(config_agent_id="other"), dict(voice_auth_owner="other")):
+            self.rvc(**change)
+            await self.call()
+        for subject in ("visitor@example.test", "+12345678901"):
+            self.rvc(end_user_id=subject, voice_auth_owner=subject)
+            self.profile.metadata = json.dumps(dict(json.loads(self.profile.metadata), end_user_id=subject))
+            await self.call()
+        self.rvc()
+        self.assertEqual(saved.customer(self.bridge), "Rtest")
+        with patch.dict(os.environ, AGENT_CONFIG_SERVICE_TOKEN="test-service-token"):
+            saved.bind_dispatch(self.bridge)
+        await self.call()
+        self.fetch.assert_not_called()

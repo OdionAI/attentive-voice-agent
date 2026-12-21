@@ -275,3 +275,92 @@ class SavedTests(unittest.IsolatedAsyncioTestCase):
             saved.bind_dispatch(self.bridge)
         await self.call()
         self.fetch.assert_not_called()
+
+    async def test_six_turn_replay_through_approval(self):
+        from agent.wema_turns import WemaAgent, tool_chunk
+        from agent.salon_agent import SalonAgent
+        self.rvc()
+        self.fetch.return_value = [dict(ROW, destinationAccountName="David Example")]
+        self.preview.update(recipient_name="David Example", amount="2000")
+        turns = ["Yeah, I want to send money to David.", "That's two thousand euro.",
+                 "He said two thousand.", "I said two thousand.", "Two thousand.", "Yeah, go ahead."]
+        async def first(*args):
+            yield tool_chunk(saved.NAME, {"recipient_name": "David"})
+        a = WemaAgent(instructions="Test", tools=[self.tool])
+        tools = [self.tool, Obj(info=Obj(name=EXEC))]
+        with patch.object(WemaAgent, 'session', self.session), patch.object(SalonAgent, "llm_node", first):
+            for idx, text in enumerate(turns):
+                self.say(text)
+                chunks = [c async for c in a.llm_node(self.history, tools, None)]
+                self.assertEqual(len(chunks), 1)
+                call, = chunks[0].delta.tool_calls
+                args = json.loads(call.arguments)
+                if idx == 5:
+                    self.assertEqual((call.name, args), (EXEC, {"operation_id":"op4"}))
+                    break
+                self.assertEqual(call.name, saved.NAME)
+                self.bridge.post.return_value["data"]["operation_id"] = f"op{idx}"
+                await self.call(**args)
+                message = self.session.say.call_args.args[0]
+                if idx < 3:
+                    self.assertEqual(message, saved.ASK_AMOUNT)
+                    self.bridge.post.assert_not_called()
+                else:
+                    self.assertEqual(list(self.bridge.operations), [f"op{idx}"])
+                    self.assertIn("two thousand naira to David Example", message)
+                    self.assertIn("Should I go ahead?", message)
+                    self.assertEqual((await before_tool(self.ctx, EXEC, {"operation_id": f"op{idx}"}))["status"], "blocked")
+                self.history.add_message(role="assistant", content=message)
+        self.assertEqual((await before_tool(self.ctx, EXEC, {"operation_id":"op3"}))["status"], "blocked")
+        self.assertIsNone(await before_tool(self.ctx, EXEC, args))
+        self.bridge.flow.post_json = AsyncMock(return_value={"status":"ok", "data":{
+            "authentication_id":"test", "options":{}}})
+        self.bridge.flow.send = AsyncMock()
+        await after_tool(self.ctx, EXEC, {"status":"blocked","data":{"reason":"passkey_required"}}, args)
+        self.assertTrue(self.bridge.flow.awaiting())
+        self.assertIn("Face ID", self.session.say.call_args.args[0])
+        pending = self.bridge.flow.pending
+        self.bridge.flow.post_json.return_value = {"status":"ok"}
+        await self.bridge.flow.receive(json.dumps(dict(type="fido2_proof",authenticationId="test",
+            correlationId=pending.correlation_id,proof={"synthetic":True})).encode())
+        self.assertFalse(self.bridge.operations)
+        self.assertIsNone(self.bridge.saved_request)
+
+    async def test_never_stream_unverified_confirmation(self):
+        from agent.wema_turns import WemaAgent
+        from agent.salon_agent import SalonAgent
+        async def speculative(*args):
+            yield "I can send two thousand naira to David."
+            yield "Should I go ahead?"
+        a = WemaAgent(instructions="Test")
+        self.say("Send 2000 to David")
+        with patch.object(WemaAgent, 'session', self.session), patch.object(SalonAgent, "llm_node", speculative):
+            reply = [c async for c in a.llm_node(self.history, [self.tool], None)]
+        self.assertEqual(len(reply), 1)
+        self.assertIn("couldn't verify", reply[0])
+        self.assertFalse(self.bridge.operations)
+
+    def test_amount_reply_safety(self):
+        for text in ["He said two thousand", "That's two thousand euro.", "2,00", "-2000",
+                     "I said 2000 or 3000", "two oh oh oh", "two thousand dollars",
+                     "not 2000", "cancel", "2000000000", "zero", "2000 kobo"]:
+            self.assertIsNone(saved.amount_reply(text), text)
+        for text in ["I said two thousand.", "2,000", "I meant 2000 naira", "Two thousand", "₦2,000"]:
+            self.assertEqual(saved.amount_reply(text), "2000", text)
+        self.assertIsNone(saved.money(["send to ada", "i said two thousand"], "5000", True, "Ada", ""))
+
+    async def test_corrected_amount_requires_new_preview_and_yes(self):
+        from agent.wema_turns import followup
+        self.say("send 5000 to Ada")
+        await self.call()
+        self.say("I meant 2000 naira")
+        name, args = followup(self.bridge, "I meant 2000 naira")
+        self.assertEqual((name, args["amount"]), (saved.NAME, "2000"))
+        self.preview["amount"] = "2000"
+        self.bridge.post.return_value["data"]["operation_id"] = "new"
+        await self.call(**args)
+        self.assertNotIn("op", self.bridge.operations)
+        self.say("No, cancel")
+        self.assertEqual((await before_tool(self.ctx, EXEC, {"operation_id":"new"}))["status"], "blocked")
+        self.assertFalse(self.bridge.operations)
+        self.assertIsNone(followup(self.bridge, "yes"))

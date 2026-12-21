@@ -73,6 +73,38 @@ def stated_amount(text, amount):
                 or (not prefix and suffix.strip(" .,") in ("", "please") and not phrase.isdigit()))
 
 
+CONTACT_CHECK = re.compile(
+    r"(?:(?:hello|hey|yeah)[ ,.]+)?"
+    r"(?:(?:did|can|could) you (?:hear|get|catch) (?:me|that|the details)"
+    r"(?: i (?:sent|gave you|said))?(?: already)?|are you (?:still )?there|hello)"
+)
+ACCOUNT_ANSWER = re.compile(
+    r"(?:(?:the )?account(?: number)? is )?"
+    r"(?:\d{10}|(?:(?:" + "|".join(DIGITS) + r")\b[ ,.]*){3,10})"
+)
+
+
+def amount_evidence(turns, amount, asked_amount):
+    """Look back only through continuations, never past a correction."""
+    for offset, text in enumerate(reversed(turns[-5:])):
+        text = text.strip(" .,!?")
+        numeric = re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", text.replace(",", ""))
+        if not offset and asked_amount and numeric:
+            text = "transfer " + text
+        if stated_amount(text, amount):
+            return True
+        if CONTACT_CHECK.fullmatch(text) or ACCOUNT_ANSWER.fullmatch(text):
+            continue
+        if re.fullmatch(r"(?:(?:the )?bank is |it's )?(?:wema|alat)(?: bank)?", text):
+            continue
+        # ASR can emit a short trailing fragment after a complete sentence.
+        # Ignore only a non-numeric fragment, never currency or a correction.
+        if not offset and re.fullmatch(r"(?:it['’]s|that['’]s|and|uh|um)(?: (?:when|my|the|is|bank)){0,3}", text):
+            continue
+        return False
+    return False
+
+
 def missing_detail(turns, args, *, asked_amount=False):
     if not turns:
         return ASK_AMOUNT
@@ -80,15 +112,7 @@ def missing_detail(turns, args, *, asked_amount=False):
     if not re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", raw) or Decimal(raw) <= 0:
         return ASK_AMOUNT
     amount = Decimal(raw)
-    latest = turns[-1].strip(" .,!?")
-    # A bank/account answer can follow a clear amount. Never borrow one
-    # from an unrelated request, rejected proposal or previous transaction.
-    if len(turns) > 1 and (re.fullmatch(r"(?:wema|alat)(?: bank)?", latest)
-                           or re.fullmatch(r"(?:the account number is )?\d{10}", latest)):
-        latest = turns[-2]
-    if asked_amount and re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", latest.replace(",", "")):
-        latest = "transfer " + latest
-    if not stated_amount(latest, amount):
+    if not amount_evidence(turns, amount, asked_amount):
         return ASK_AMOUNT
     bank = bank_key(args.get("bank"))
     text = " ".join(turns)

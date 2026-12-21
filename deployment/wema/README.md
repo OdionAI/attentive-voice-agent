@@ -158,3 +158,20 @@ The Wema worker's LiveKit 1.9.1 ToolResult keeps the operation ID in history
 without requesting a generated readback. Speak the reviewed preview directly,
 with the last four recipient and source digits individually. A missing or
 mismatched preview must not leave an executable transfer.
+
+## Speech continuity and observation
+
+In the English profile, a trailing incomplete “I want to buy” waits up to
+1.8 seconds for the next final. Interpret “time” as airtime only in a purchase
+context. A plain clock question never triggers a purchase. Voice activity and
+pending final recognition hold the inactivity timer. Transfer checks can
+look back across short contact checks and account or bank fragments within
+the current request. New amounts, corrections and currency conflicts take
+precedence. An explicit amount and a verified preview are still required.
+
+The bridge samples LiveKit audio counters every five seconds. Compare
+[WEMA_MEDIA] inbound and outbound packet deltas with input RMS, ASR finals
+and LiveKit sender reports. A flat count alone may reflect silence suppression.
+These counters cannot measure device speaker playout. Check phone route,
+session interruptions and app lifecycle on the device. Never unmute a caller
+automatically or use a call recording for this check.

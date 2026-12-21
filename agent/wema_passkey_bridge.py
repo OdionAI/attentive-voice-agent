@@ -291,8 +291,8 @@ class WemaPasskeyBridge:
         reply = data.get("reply") or {}
         if (demo_enabled(self.userdata)
                 and self.approved_workflow in DEMO_MESSAGES and data.get("status") == "verified"
-                and reply.get("status") in {"ok", "success", "completed", "unknown", "pending"}):
-            text = DEMO_MESSAGES[self.approved_workflow]
+                and reply.get("status") in {"ok", "success", "completed"}):
+            text = DEMO_MESSAGES[self.approved_workflow] + " Is there anything else you'd like me to do for you?"
         self.approved_workflow = None
         logger.info("[PASSKEY] outcome status=%s", data.get("status"))
         await self.say(text)

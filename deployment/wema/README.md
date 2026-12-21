@@ -124,3 +124,16 @@ and actual routes, then test the opening, number pauses, interruption, language
 and voice overrides, device approval and hangup using an approved test account.
 Select `off` to disable. The existing previous-container backup supports full
 restoration. Keep private runtime overlays and credentials out of Git.
+
+## Wema SAW language model
+
+Use the manual main workflow with `use_gemini=true` and verify first. The
+default preserves the current provider. Gemini uses the pinned worker's native
+Google plugin, global Vertex gemini-3.5-flash-lite for both language settings,
+and no second model. The dedicated wema-saw-vertex identity has only prediction
+permission in odion-momo, which shares billing and quota. Provision its JSON
+at /opt/attentive/wema-secrets/vertex.json (root only, mode 600) on the Lagos
+app host. Never add it to a release or image. A synthetic streaming check runs
+before draining calls. Repeat with verify_only=false to apply. Keep speech and
+demo inputs unchanged. Restore the retained previous container after draining
+calls for rollback. The December 13 container requires funded DeepSeek access.

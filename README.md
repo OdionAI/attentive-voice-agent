@@ -546,3 +546,7 @@ the amount and the last four digits of each account.
 Wema's English session holds check-ins while speech recognition is active and
 uses recent caller details for transfer follow-ups. Wema media diagnostics
 report packet movement and mute state without recording audio.
+
+SAW's dedicated Wema demo can prepare a transfer by a saved recipient's
+name or nickname. See [saved transfers](deployment/wema/README.md#saved-transfers).
+Other-bank saved recipients use an independently verified, demo-only preview.

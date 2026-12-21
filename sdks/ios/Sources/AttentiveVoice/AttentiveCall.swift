@@ -15,6 +15,7 @@ protocol CallTransport: AnyObject {
     func sendText(_ text: String) async throws -> String
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)? { get set }
     func setPasskeysEnabled(_ enabled: Bool)
+    func beginApprovalAudioCheck() -> (() -> Void)?
     func setPasskeyDiagnostics(_ diagnostics: PasskeyDiagnostics)
     func sendPasskeyMessage(_ data: Data) async throws
     func setAudioInputConfiguration(_ configuration: AttentiveAudioInputConfiguration) async throws
@@ -23,6 +24,7 @@ protocol CallTransport: AnyObject {
 extension CallTransport {
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)? { get { nil } set {} }
     func setPasskeysEnabled(_ enabled: Bool) {}
+    func beginApprovalAudioCheck() -> (() -> Void)? { nil }
     func setPasskeyDiagnostics(_ diagnostics: PasskeyDiagnostics) {}
     func sendPasskeyMessage(_ data: Data) async throws { throw PasskeyFailure.unavailable }
     var microphoneEnabled: Bool? { nil }
@@ -60,7 +62,9 @@ public final class AttentiveCall: ObservableObject {
             authorizer = passkeyAuthorizerOverride
         } else {
             #if os(iOS)
-            authorizer = NativePasskeyAuthorizer(diagnostics: passkeyDiagnostics) { [weak self] in
+            authorizer = NativePasskeyAuthorizer(diagnostics: passkeyDiagnostics, beginAudioCheck: { [weak self] in
+                self?.transport?.beginApprovalAudioCheck()
+            }) { [weak self] in
                 guard let self else { return nil }
                 let resolveWindow = self.passkeyPresentationAnchor
                 let window = resolveWindow?()

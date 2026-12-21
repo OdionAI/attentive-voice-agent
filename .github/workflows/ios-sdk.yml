@@ -23,10 +23,9 @@ jobs:
           if ! grep -Eq '^ +AttentiveVoice-Package$' "$RUNNER_TEMP/schemes"; then
             xcodebuild -scheme AttentiveVoice -destination 'generic/platform=iOS Simulator' \
               -derivedDataPath .build/ios-simulator CODE_SIGNING_ALLOWED=NO build
-            swift test --filter 'ApprovalAudioRecoveryTests|ApplicationMicrophoneTests'
+            swift test
             exit
           fi
           device=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for runtime,devices in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in runtime for d in devices if d["name"].startswith("iPhone")))')
           xcodebuild -scheme AttentiveVoice-Package -destination "platform=iOS Simulator,id=$device" \
-            -derivedDataPath .build/ios-simulator -only-testing:AttentiveVoiceTests/ApprovalAudioRecoveryTests \
-            -only-testing:AttentiveVoiceTests/ApplicationMicrophoneTests test
+            -derivedDataPath .build/ios-simulator test

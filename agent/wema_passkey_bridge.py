@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 from livekit.agents import StopResponse, llm
+from agent.wema_media import observe
 from agent.wema_transfer import SAW, WEMA, ASK_AMOUNT, ASK_BANK, bank_key, caller_turns, missing_detail, transfer_confirmation
 from latency_lab.passkey import PasskeyFlow, TOPIC
 from agent.wema_caller_context import hydrate, native_profile, account_snapshot, instructions as profile_instructions
@@ -37,7 +38,10 @@ def hold_inactivity(userdata: dict, session: Any) -> bool:
     if not is_wema(userdata):
         return False
     bridge = userdata.get("_wema_passkey_bridge")
-    return bool((bridge is not None and bridge.busy())
+    activity = userdata.get("_wema_activity") or {}
+    return bool(activity.get("hold_until", 0) > time.monotonic()
+                or str(getattr(session, "user_state", "")) == "speaking"
+                or (bridge is not None and bridge.busy())
                 or str(getattr(session, "agent_state", "")) == "thinking")
 
 
@@ -56,7 +60,15 @@ def conversation_instructions(instructions: str, userdata: dict) -> str:
         "For Wema or ALAT use Wema Bank directly. Only search the directory for a named, unclear bank.")
     return instructions + """
 
+WEMA AIRTIME:
+In a purchase request, "buy time" or "buy air time" means airtime. If the caller
+just said "I want to buy" and continues with "yeah, time", proceed with airtime.
+Questions about the clock, timing or needing more time are not purchases.
+
 WEMA TRANSFERS:
+Use details already supplied in this request even if the caller asks whether
+you heard them. For "are you there?" during a call, answer directly and continue;
+do not restart the greeting. When all details are present, prepare instead of asking again.
 Ask for the destination bank, recipient account and exact amount in naira.
 Never infer the amount from a balance, example, account digits or earlier purchase.
 If any detail is missing, ask for it and END the turn. Do not call a tool yet.
@@ -285,7 +297,8 @@ class WemaPasskeyBridge:
         if question:
             if question == ASK_AMOUNT:
                 self.amount_question_turn = turn
-            logger.info("[WEMA] transfer clarification required")
+            logger.info("[WEMA] transfer clarification field=%s", "amount" if question == ASK_AMOUNT
+                        else "bank" if question == ASK_BANK else "account")
             await self.queue_prompt(question)
             raise StopResponse()
         self.amount_question_turn = None
@@ -397,6 +410,7 @@ def attach(ctx: Any, session: Any, userdata: dict, active_config: dict) -> None:
     ctx.room.on("data_received", bridge.on_data)
     ctx.add_shutdown_callback(bridge.close)
     bridge.start_accounts()
+    bridge.track(observe(bridge))
     logger.info("[PASSKEY] Wema passkey bridge attached")
 
 

@@ -551,3 +551,6 @@ For iOS native approval audio recovery and physical-device checks, see
 [the SDK passkey guide](sdks/ios/PASSKEYS.md). This runs in the client and requires an app rebuild.
 The [iOS SDK](sdks/ios/README.md#in-call-audio-watchdog) also monitors local
 audio throughout foreground calls independently of passkey configuration.
+
+SAW's dedicated Wema demo can prepare a transfer by a saved recipient's
+name or nickname. See [saved transfers](deployment/wema/README.md#saved-transfers).

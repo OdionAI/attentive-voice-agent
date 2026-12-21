@@ -1,0 +1,185 @@
+import asyncio
+import json
+import os
+import unittest
+from types import SimpleNamespace as Obj
+from unittest.mock import AsyncMock, patch
+
+from livekit.agents import llm
+from agent import wema_beneficiaries as saved
+from agent.dynamic_tools import build_dynamic_http_tools
+from agent.wema_passkey_bridge import (
+    WEMA_BUSINESS, WemaPasskeyBridge, before_tool, after_tool, conversation_instructions,
+)
+
+ENV = {"WEMA_DEV_TRANSACTION_DEMO": "1", "WEMA_SAVED_TRANSFER_ORIGIN": "https://test.invalid"}
+ROW = dict(destinationAccountNumber="0102345678", destinationAccountName="Ada Musa",
+           destinationBankCode="035", destinationBankName="Wema Bank", nickName="Sis", currency="NGN")
+ARGS = {"recipient_name": "Ada", "amount": "5000"}
+PREVIEW = dict(source_account="0000000001", recipient_account=ROW["destinationAccountNumber"],
+               recipient_name="MUSA ADA", bank_code="035", bank_name="Wema Bank", amount="5000.00", currency="NGN")
+EXEC = "wema_execute_prepared"
+PREP = "wema_prepare_transfer"
+
+
+class SavedTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, ENV)
+        env.start()
+        self.addCleanup(env.stop)
+        self.profile = Obj(kind=0, identity="sdk", metadata=json.dumps(
+            dict(identity_type="sdk", wema_context={"customer_id": "Rtest"})))
+        self.history = llm.ChatContext()
+        self.data = dict(business_id=WEMA_BUSINESS, agent_config_id=saved.SAW, wema_customer_id="Rtest",
+                         enabled_tool_names=[EXEC, PREP], wema_preferred_account="0000000001")
+        self.session = Obj(history=self.history, userdata=self.data, say=AsyncMock())
+        self.ctx = Obj(session=self.session, room=Obj(remote_participants={"sdk": self.profile}))
+        self.bridge = WemaPasskeyBridge(self.ctx, self.session, self.data, {})
+        self.data["_wema_passkey_bridge"] = self.bridge
+        self.config = {"_saw_saved_transfer": True, "tools": [
+            dict(name=PREP, url="https://test.invalid/v1/tools/"+PREP, description="Prepare transfer")]}
+        tools = build_dynamic_http_tools(self.config, pre_hook=before_tool, result_hook=after_tool)
+        self.tool = tools[1]
+        fetch = patch.object(saved, "fetch", new_callable=AsyncMock, return_value=[ROW])
+        self.fetch = fetch.start()
+        self.addCleanup(fetch.stop)
+        self.preview = dict(PREVIEW)
+        self.bridge.post = AsyncMock(return_value={"status": "prepared", "data": {
+            "preview": self.preview, "operation_id": "op"}})
+        output = patch.object(llm, "ToolResult", create=True, side_effect=lambda x, **kwargs: x)
+        output.start()
+        self.addCleanup(output.stop)
+
+    async def asyncTearDown(self):
+        await self.bridge.close()
+
+    def say(self, text):
+        self.history.add_message(role="user", content=text)
+
+    async def call(self, **args):
+        return await self.tool(ctx=self.ctx, raw_arguments=args or dict(ARGS))
+
+    async def confirm(self):
+        return await before_tool(self.ctx, EXEC, {"operation_id": "op"})
+
+    async def test_named_recipient_is_verified_and_still_requires_confirmation(self):
+        self.say("Send five thousand naira to Ada")
+        result = await self.call()
+        self.fetch.assert_awaited_once_with("Rtest")
+        self.assertEqual(result, {"status": "prepared", "data": {"operation_id": "op"}})
+        self.bridge.post.assert_awaited_once_with("/v1/tools/"+PREP, {
+            "bank": "035", "recipient_account": ROW["destinationAccountNumber"],
+            "amount": "5000", "source_account": "0000000001"}, silent=True)
+        preview = self.session.say.call_args.args[0]
+        self.assertIn("MUSA ADA", preview)
+        self.assertNotIn(ROW["destinationAccountNumber"], preview)
+        self.assertEqual((await self.confirm())["status"], "blocked")
+        self.say("yes")
+        self.assertIsNone(await self.confirm())
+
+    async def test_exact_nickname_and_followup_amount(self):
+        self.say("Buy airtime for five thousand naira")
+        self.say("Please send money to Sis")
+        await self.call(recipient_name="Sis", amount="5000")
+        self.assertEqual(self.session.say.call_args.args[0], saved.ASK_AMOUNT)
+        self.bridge.post.assert_not_called()
+        self.say("5000")
+        self.assertEqual((await self.call(recipient_name="Sis", amount="5000"))["status"], "prepared")
+
+    async def test_two_matches_never_guess(self):
+        self.fetch.return_value = [ROW, dict(ROW, destinationAccountName="Ada James",
+            destinationBankName="Other Bank", destinationBankCode="000003", destinationAccountNumber="0000000033")]
+        self.say("Transfer 5000 to Ada")
+        await self.call()
+        self.assertEqual(self.session.say.call_args.args[0], saved.AMBIGUOUS)
+        self.bridge.post.assert_not_called()
+        self.say("Ada Musa at Wema Bank")
+        result = await self.call(recipient_name="Ada Musa", bank="Wema Bank", amount="5000")
+        self.assertEqual(result["status"], "prepared")
+
+    async def test_unbound_or_injected_customer_never_queried(self):
+        self.say("Send 5000 to Ada")
+        await self.call(**ARGS, cif="another")
+        self.profile.metadata = "{}"
+        await self.call()
+        self.data["wema_customer_id"] = ""
+        await self.call()
+        self.fetch.assert_not_called()
+
+    async def test_untrusted_recipient_amount_or_bank(self):
+        self.say("Send 5000 to Ada")
+        await self.call(**ARGS, bank="wema")
+        await self.call(recipient_name="Someone", amount="5000")
+        await self.call(recipient_name="Ada", amount="6000")
+        self.say("cancel that")
+        await self.call()
+        self.bridge.post.assert_not_called()
+
+    async def test_fail_closed_for_stale_preview(self):
+        self.say("Send 5000 to Ada")
+        for key, value in (("recipient_name", "Ada James"), ("bank_code", "005"),
+                           ("amount", "50"), ("recipient_account", "1111111111")):
+            self.preview.update(PREVIEW)
+            self.preview[key] = value
+            await self.call()
+            self.assertFalse(self.bridge.operations)
+
+    async def test_no_match_failure_and_empty_list(self):
+        self.say("Send 5000 to Ada")
+        for rows in ([], [dict(ROW, currency="USD")], [dict(ROW, destinationAccountNumber="123")],
+                     [dict(ROW, destinationAccountName="Adanna")]):
+            self.fetch.return_value = rows
+            await self.call()
+        self.fetch.side_effect = asyncio.TimeoutError
+        self.assertEqual((await self.call())["status"], "blocked")
+        self.bridge.post.assert_not_called()
+
+    async def test_customer_switch_after_preview(self):
+        self.say("Send 5000 to Ada")
+        await self.call()
+        self.data["wema_customer_id"] = "other"
+        self.say("yes")
+        self.assertEqual((await self.confirm())["status"], "blocked")
+        self.assertFalse(self.bridge.operations)
+
+    async def test_change_during_lookup(self):
+        self.say("Send 5000 to Ada")
+        async def change(_):
+            self.say("No, cancel")
+            return [ROW]
+        self.fetch.side_effect = change
+        await self.call()
+        self.bridge.post.assert_not_called()
+
+    async def test_scope_and_tool_gating(self):
+        self.assertIn(saved.NAME, conversation_instructions("", self.data))
+        self.assertNotIn(saved.NAME, conversation_instructions("", dict(self.data, agent_config_id="other")))
+        self.data["enabled_tool_names"] = []
+        self.say("Send 5000 to Ada")
+        await self.call()
+        self.fetch.assert_not_called()
+        self.config.pop("_saw_saved_transfer")
+        self.assertEqual(len(build_dynamic_http_tools(self.config, pre_hook=before_tool)), 1)
+
+    async def test_do_not_shorten_or_reuse_a_recipient(self):
+        self.say("Send 5000 to Ada James")
+        await self.call()
+        self.say("Transfer 5000 to Chioma")
+        await self.call()
+        self.fetch.assert_not_called()
+
+    async def test_no_duplicate_lookup_in_flight(self):
+        self.say("Send 5000 to Ada")
+        async with self.bridge.saved_lock:
+            await self.call()
+        self.fetch.assert_not_called()
+
+    async def test_interbank_code_and_name_verification(self):
+        self.fetch.return_value = [dict(ROW, destinationBankCode="000003", destinationBankName="Example Bank")]
+        self.preview.update(bank_code="000003", bank_name="Example Bank")
+        self.say("Transfer five thousand naira to Ada at Example Bank")
+        self.assertEqual((await self.call(**ARGS, bank="Example Bank"))["status"], "prepared")
+        self.assertEqual(self.bridge.post.call_args.args[1]["bank"], "000003")
+        self.say("No, cancel it")
+        self.assertEqual((await self.confirm())["status"], "blocked")
+        self.assertFalse(self.bridge.operations)

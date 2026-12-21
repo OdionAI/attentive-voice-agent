@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 from livekit.agents import StopResponse, llm
 from agent.wema_media import observe
+from agent import wema_beneficiaries as saved
 from agent.wema_transfer import SAW, WEMA, ASK_AMOUNT, ASK_BANK, bank_key, caller_turns, missing_detail, transfer_confirmation
 from latency_lab.passkey import PasskeyFlow, TOPIC
 from agent.wema_caller_context import hydrate, native_profile, account_snapshot, instructions as profile_instructions
@@ -58,7 +59,7 @@ def conversation_instructions(instructions: str, userdata: dict) -> str:
     instructions = instructions.replace(
         "For a transfer, resolve the destination bank with wema_list_transfer_banks.",
         "For Wema or ALAT use Wema Bank directly. Only search the directory for a named, unclear bank.")
-    return instructions + """
+    result = instructions + """
 
 WEMA AIRTIME:
 In a purchase request, "buy time" or "buy air time" means airtime. If the caller
@@ -90,6 +91,12 @@ When a tool returns ceremony_started, the approval sheet is already open.
 Wait silently for the application to report the outcome; do not announce it again.
 """
 
+    if saved.scoped(userdata):
+        result = result.replace("\nTRANSFERS\n", "\nMANUAL TRANSFERS (when the caller gives an account number)\n")
+        result = result.replace("WEMA TRANSFERS:", "MANUAL WEMA TRANSFERS (when the caller provides digits):")
+        return result + saved.PROMPT
+    return result
+
 
 class WemaPasskeyBridge:
     def __init__(self, ctx: Any, session: Any, userdata: dict, execute_tool: dict):
@@ -105,6 +112,8 @@ class WemaPasskeyBridge:
         self.amount_question_turn = None
         self.directory_failed = False
         self.directory_lock = asyncio.Lock()
+        self.saved_lock = asyncio.Lock()
+        self.saved_confirmation = None
         self.preload_enabled = False
         self.context_task: asyncio.Task | None = None
         self.progress: asyncio.Task | None = None
@@ -406,6 +415,8 @@ def attach(ctx: Any, session: Any, userdata: dict, active_config: dict) -> None:
     bridge = WemaPasskeyBridge(ctx, session, userdata, tool)
     hydrate(ctx, userdata)
     bridge.preload_enabled = any(t.get('name') == 'wema_get_balance' for t in active_config.get('tools', []))
+    if saved.scoped(userdata):
+        active_config["_saw_saved_transfer"] = True
     userdata["_wema_passkey_bridge"] = bridge
     ctx.room.on("data_received", bridge.on_data)
     ctx.add_shutdown_callback(bridge.close)
@@ -431,14 +442,23 @@ async def before_tool(ctx: Any, name: str, args: dict) -> dict | None:
     if name == "wema_list_transfer_banks":
         return await bridge.directory(args)
     if name == "wema_prepare_transfer":
+        if bridge.saved_lock.locked():
+            raise StopResponse()
         await bridge.check_transfer(args)
     if name == "wema_execute_prepared" and is_wema(data):
         workflow = bridge.operations.get(str(args.get("operation_id") or ""))
         if not workflow:
             return {"status": "blocked", "message": "Please prepare the current request again."}
         if workflow == "transfer":
+            saved_op = bridge.saved_confirmation
+            if saved_op and saved_op[0] == str(args["operation_id"]) and saved_op[1] != saved.customer(bridge):
+                bridge.operations.pop(str(args["operation_id"]), None)
+                return {"status": "blocked", "message": "Please start a new signed-in call."}
             start = bridge.transfer_preview_end
             replies = caller_turns(bridge.session, start) if start is not None else []
+            if saved_op and saved_op[0] == str(args["operation_id"]) and len(replies) > 1:
+                bridge.operations.pop(saved_op[0], None)
+                return {"status": "blocked", "message": "Please verify the current recipient and amount again."}
             if any(re.search(r"\b(?:cancel|no|stop|change|instead|wrong|different|actually|naira|euro)\b|\d", text)
                    for text in replies):
                 bridge.operations.pop(str(args["operation_id"]), None)
@@ -482,3 +502,80 @@ async def after_tool(ctx: Any, name: str, result: Any, args: dict) -> Any:
         # continuation blocking both the device instruction and its outcome.
         return None
     return reply
+
+
+async def prepare_saved_transfer(ctx: Any, args: dict):
+    """Resolve locally. Only a verified preview ID can leave the bridge."""
+    data = _userdata(ctx)
+    bridge = data.get("_wema_passkey_bridge")
+    blocked = {"status": "blocked", "message": saved.MANUAL}
+    if not bridge or not is_wema(data) or not isinstance(args, dict):
+        return blocked
+    if bridge.saved_lock.locked() or bridge.flow.awaiting() or bridge.active_tools:
+        return None
+    async with bridge.saved_lock:
+        bridge.operations.clear()
+        bridge.transfer_preview_end = None
+        bridge.saved_confirmation = None
+        cif = saved.customer(bridge)
+        if (not cif or set(args) - set(saved.SCHEMA["parameters"]["properties"])
+                or not all(isinstance(x, (str, int, float)) and not isinstance(x, bool) for x in args.values())):
+            return blocked
+        turns = saved.request_turns(bridge)
+        name = str(args.get("recipient_name") or "").strip()
+        bank = str(args.get("bank") or "").strip()
+        if not saved.grounded(turns, name, bank):
+            return {"status": "needs_input", "message": "What is the saved recipient's name and bank?"}
+        bridge.active_posts += 1
+        try:
+            rows = await saved.fetch(cif)
+            row, question = saved.resolve(rows, name, bank)
+        except Exception:
+            logger.warning("[WEMA] saved beneficiary lookup unavailable")
+            return blocked
+        finally:
+            bridge.active_posts -= 1
+        if cif != saved.customer(bridge) or saved.request_turns(bridge) != turns:
+            return None
+        if question:
+            await bridge.queue_prompt(question)
+            return None
+        turn = len(bridge.session.history.items)
+        amount = saved.money(turns, args.get("amount"), bridge.amount_question_turn is not None
+                             and turn > bridge.amount_question_turn, name, bank)
+        if not amount:
+            bridge.amount_question_turn = turn
+            await bridge.queue_prompt(ASK_AMOUNT)
+            return None
+        bridge.amount_question_turn = None
+        body = {"bank": row["destinationBankCode"], "recipient_account": row["destinationAccountNumber"],
+                "amount": amount}
+        if args.get("source_account"):
+            body["source_account"] = str(args["source_account"])
+        tool = "wema_prepare_transfer"
+        try:
+            await bridge.before(tool, body)
+            if cif != saved.customer(bridge) or saved.request_turns(bridge) != turns:
+                return None
+            reply = await bridge.post("/v1/tools/wema_prepare_transfer", body, silent=True)
+            if cif != saved.customer(bridge) or saved.request_turns(bridge) != turns:
+                return None
+            info = reply.get("data") or {}
+            preview = info.get("preview") or {}
+            if reply.get("status") != "prepared":
+                return {"status": "blocked", "message": "I couldn't prepare this transfer. Nothing was sent."}
+            if (preview.get("bank_code") != body["bank"]
+                    or not saved.same_name(row["destinationAccountName"], preview.get("recipient_name"))):
+                return blocked
+            output = await after_tool(ctx, tool, reply, body)
+            operation = str(info.get("operation_id") or "")
+            if bridge.operations.get(operation) == "transfer":
+                bridge.saved_confirmation = operation, cif
+            return output
+        except Exception:
+            logger.warning("[WEMA] saved transfer verification failed")
+            bridge.operations.clear()
+            return blocked
+        finally:
+            if bridge.active_tools:
+                await bridge.result(tool, None, body)

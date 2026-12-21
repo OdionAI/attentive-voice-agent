@@ -11,6 +11,10 @@ on:
         type: choice
         options: [keep, 'true', 'false']
         default: keep
+      use_gemini:
+        description: Enable Wema Vertex Gemini 3.5 Flash-Lite (otherwise preserve provider)
+        type: boolean
+        default: false
       speech_profile:
         description: Dedicated English Nneka speech settings
         type: choice
@@ -54,6 +58,7 @@ jobs:
           cp deployment/lagos/ssh_config ~/.ssh/config
       - name: Deploy immutable Wema revision
         env:
+          USE_GEMINI: ${{ inputs.use_gemini }}
           VERIFY_ONLY: ${{ inputs.verify_only }}
           DEV_AIRTIME_DEMO: ${{ inputs.dev_transaction_demo }}
           SPEECH_PROFILE: ${{ inputs.speech_profile }}
@@ -72,5 +77,6 @@ jobs:
             false) args+=(--airtime-demo off);;
             *) exit 2;;
           esac
+          if [[ "$USE_GEMINI" == true ]]; then args+=(--use-gemini); fi
           if [[ "$VERIFY_ONLY" == true ]]; then args+=(--verify-only); fi
           ssh lagos-app python3 "$release/deployment/wema/deploy.py" --release "$release" --revision "$GITHUB_SHA" "${args[@]}"

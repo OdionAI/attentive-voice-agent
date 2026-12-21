@@ -8,14 +8,28 @@ from agent.dynamic_tools import build_dynamic_http_tools
 from agent.wema_passkey_bridge import (
     WEMA_BUSINESS, WemaPasskeyBridge, before_tool, after_tool, conversation_instructions,
 )
-from agent.wema_transfer import SAW, ASK_AMOUNT, ASK_BANK, ASK_ACCOUNT, missing_detail
+from agent.wema_transfer import SAW, ASK_AMOUNT, ASK_BANK, ASK_ACCOUNT, missing_detail, transfer_confirmation
 
 ARGS = {"bank": "Wema Bank", "recipient_account": "0123456789", "amount": "5000"}
+PREVIEW = dict(ARGS, source_account="1234560001", recipient_name="Test Customer",
+               bank_name="Wema Bank", currency="NGN")
 TURNS = ["i want to do a transfer", "the account is wema",
          "the account number is zero one two three four.", "five six seven eight nine."]
 
 
 class AmountTests(unittest.TestCase):
+    def test_exact_readback(self):
+        text = transfer_confirmation(PREVIEW, ARGS)
+        self.assertIn("five thousand naira", text)
+        self.assertIn("account ending six seven eight nine", text)
+        self.assertIn("your account ending zero zero zero one", text)
+        self.assertNotIn("0123456789", text)
+        self.assertIn("and fifty kobo", transfer_confirmation(
+            dict(PREVIEW, amount="123.50"), dict(ARGS, amount="123.5")))
+        for change in [dict(amount="999"), dict(recipient_account="1234567890"),
+                       dict(currency="USD"), dict(source_account=""), dict(bank_name="Other")]:
+            self.assertIsNone(transfer_confirmation(dict(PREVIEW, **change), ARGS))
+
     def test_unstated_or_ambiguous(self):
         for phrase in ("", "five thousand euros", "i didn't say five thousand naira",
                        "one thousand naira", "five or six thousand naira",
@@ -81,9 +95,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await self.tool(ctx=self.ctx, raw_arguments=corrected))
             http.assert_not_called()
             self.history.add_message(role="user", content="One thousand naira.")
-            http.return_value = {"status": "prepared", "data": {"operation_id": "new"}}
+            http.return_value = {"status": "prepared", "data": {"operation_id": "new",
+                                 "preview": dict(PREVIEW, amount="1000.00")}}
             self.session.say = AsyncMock()
-            await self.tool(ctx=self.ctx, raw_arguments=corrected)
+            with patch.object(llm, "ToolResult", create=True) as result:
+                await self.tool(ctx=self.ctx, raw_arguments=corrected)
+                self.assertFalse(result.call_args.kwargs["reply_required"])
             http.assert_awaited_once()
             self.assertEqual(http.await_args.kwargs["raw_arguments"]["amount"], "1000")
             self.assertEqual(self.bridge.operations, {"new": "transfer"})
@@ -96,9 +113,17 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.history.add_message(role="user", content=phrase)
             result = await before_tool(self.ctx, execute, {"operation_id": "op"})
             self.assertEqual(result["status"], "blocked")
+        self.assertNotIn("op", self.bridge.operations)
+        await self.bridge.result(self.name, {"status": "prepared", "data": {"operation_id": "corrected"}}, ARGS)
         self.history.add_message(role="user", content="Yeah, go ahead.")
         self.session.say = AsyncMock()
-        self.assertIsNone(await before_tool(self.ctx, execute, {"operation_id": "op"}))
+        self.assertIsNone(await before_tool(self.ctx, execute, {"operation_id": "corrected"}))
+
+    async def test_bad_preview_blocks_execution(self):
+        reply = await after_tool(self.ctx, self.name, {"status": "prepared", "data": {
+            "operation_id": "bad", "preview": dict(PREVIEW, amount="999")}}, ARGS)
+        self.assertEqual(reply["status"], "blocked")
+        self.assertNotIn("bad", self.bridge.operations)
 
     async def test_missing_history_fails_closed(self):
         del self.session.history

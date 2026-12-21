@@ -11,8 +11,8 @@ import inspect
 from typing import Any
 
 import httpx
-from livekit.agents import StopResponse
-from agent.wema_transfer import SAW, WEMA, ASK_AMOUNT, ASK_BANK, bank_key, caller_turns, missing_detail
+from livekit.agents import StopResponse, llm
+from agent.wema_transfer import SAW, WEMA, ASK_AMOUNT, ASK_BANK, bank_key, caller_turns, missing_detail, transfer_confirmation
 from latency_lab.passkey import PasskeyFlow, TOPIC
 from agent.wema_caller_context import hydrate, native_profile, account_snapshot, instructions as profile_instructions
 
@@ -60,7 +60,7 @@ WEMA TRANSFERS:
 Ask for the destination bank, recipient account and exact amount in naira.
 Never infer the amount from a balance, example, account digits or earlier purchase.
 If any detail is missing, ask for it and END the turn. Do not call a tool yet.
-An unclear currency requires a fresh amount in naira. Never convert currencies.
+If currency is unclear, ask “How much would you like to send in naira?” Never convert currencies.
 Use Wema Bank directly for Wema or ALAT. Do not retry a failed bank lookup.
 Prepare only when all details are known. Never propose an unprepared amount.
 Airtime and data defaults do not apply to transfers.
@@ -425,6 +425,11 @@ async def before_tool(ctx: Any, name: str, args: dict) -> dict | None:
         if workflow == "transfer":
             start = bridge.transfer_preview_end
             replies = caller_turns(bridge.session, start) if start is not None else []
+            if any(re.search(r"\b(?:cancel|no|stop|change|instead|wrong|different|actually|naira|euro)\b|\d", text)
+                   for text in replies):
+                bridge.operations.pop(str(args["operation_id"]), None)
+                return {"status": "blocked", "message": "The prior preview is no longer current. "
+                        "Respect cancellation or prepare corrected details for fresh confirmation."}
             if not replies or not re.fullmatch(
                     r"(?:(?:yes|yeah|okay|ok|please|confirm|go ahead|proceed|do it|send it|that's correct|i confirm)[ ,.!]*)+",
                     replies[-1]):
@@ -439,6 +444,25 @@ async def after_tool(ctx: Any, name: str, result: Any, args: dict) -> Any:
     if bridge is None:
         return result
     reply = await bridge.result(name, result, args)
+    if name == "wema_prepare_transfer" and isinstance(reply, dict):
+        payload = reply.get("data") or {}
+        operation = str(payload.get("operation_id") or "") if isinstance(payload, dict) else ""
+        if reply.get("status") == "prepared" or operation:
+            # Do not expose an executable operation unless the application
+            # could verify and queue the corresponding spoken preview.
+            bridge.operations.pop(operation, None)
+            try:
+                text = transfer_confirmation(payload.get("preview"), args)
+                if not operation or not text or reply.get("status") != "prepared":
+                    raise ValueError("Invalid transfer preview")
+                output = llm.ToolResult({"status": "prepared", "data": {"operation_id": operation}},
+                                        reply_required=False)
+                await bridge.queue_prompt(text)
+            except Exception:
+                logger.warning("[WEMA] transfer preview unavailable")
+                return {"status": "blocked", "message": "I couldn't verify the transfer details. Nothing was sent."}
+            bridge.operations[operation] = "transfer"
+            return output
     if name == "wema_execute_prepared" and isinstance(reply, dict) and reply.get("status") == "ceremony_started":
         # LiveKit treats None as reply_required=False. Avoid an empty Gemini
         # continuation blocking both the device instruction and its outcome.

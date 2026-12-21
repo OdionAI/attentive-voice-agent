@@ -73,6 +73,29 @@ class TestCases(unittest.TestCase):
         self.assertTrue(self.fake.info["contactPhone"].startswith("000"))
         return x
 
+    def test_spoken_type(self):
+        self.cfg["types"]["failed_transfer"] = "transfer"
+        for name in (
+            "Failed transfer",
+            "failed-transfer",
+            "Failed Transfer",
+            "failed_transfer",
+        ):
+            self.assertEqual(m.complaint_kind(name, ""), "failed_transfer")
+        self.assertEqual(m.complaint_kind("Unauthorised transfer", ""), "unauthorized")
+        self.assertEqual(
+            m.complaint_kind("", "The beneficiary did not receive the funds"),
+            "failed_transfer",
+        )
+        invalid = dict(self.args, complaint_type="unknown")
+        self.assertEqual(
+            self.action("create_complaint_case", invalid)["status"], "needs_details"
+        )
+        self.assertFalse(self.fake.calls)
+        self.args["complaint_type"] = "Failed transfer"
+        self.create()
+        self.assertEqual(self.fake.info["type"], "transfer")
+
     def test_cycle(self):
         self.assertEqual(self.action("get_current_time", {})["status"], "success")
         self.assertEqual(

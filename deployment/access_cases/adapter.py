@@ -88,6 +88,48 @@ class AICC:
         return data.get("result") or {}
 
 
+def complaint_kind(label, reason):
+    """Map spoken categories to the six archived AICC codes. Never pass through a model ID."""
+    key = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+    if key in {
+        "unauthorised",
+        "unauthorised_transfer",
+        "unauthorized_transfer",
+        "unauthorized_transaction",
+        "unauthorised_transaction",
+    }:
+        return "unauthorized"
+    if key in {
+        "failed_transfer",
+        "fraud",
+        "unauthorized",
+        "loan_request",
+        "validation_request",
+    }:
+        return key
+    text = label.replace("_", " ") + " " + reason
+    for kind, pattern in (
+        ("unauthorized", r"unauthori[sz]ed|unknown debit|did not authori[sz]e"),
+        ("fraud", r"fraud|scam|account takeover"),
+        ("loan_request", r"loan (application|request|approval|decision)"),
+        (
+            "validation_request",
+            r"(kyc|document|identity|name|address|account) validation",
+        ),
+        (
+            "failed_transfer",
+            r"failed (bank )?transfer|transfer failed|beneficiary (did not|never) receive|transfer failure",
+        ),
+        (
+            "failed_transaction",
+            r"(failed|duplicate[d]?|unsuccessful) (transaction|payment|debit)|transaction failed",
+        ),
+    ):
+        if re.search(pattern, text, re.I):
+            return kind
+    return "failed_transaction" if not label or key == "failed_transaction" else None
+
+
 def closed(info):
     return bool(info.get("closedDate")) or str(
         info.get("status") or info.get("state", "")
@@ -172,6 +214,13 @@ class Cases:
                 )
             else:
                 require(set(args) == {"case_number"})
+        if name == "create_complaint_case" or "complaint_type" in args:
+            kind = complaint_kind(
+                args.get("complaint_type", ""), args.get("reason", "")
+            )
+            if kind not in self.cfg["types"]:
+                return result("Please clarify the type of complaint.", "needs_details")
+            args = dict(args, complaint_type=kind)
         client = self.client(self.cfg)
         if name in WRITES:
             key = req["request"]

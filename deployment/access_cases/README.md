@@ -1,0 +1,11 @@
+# Access Bank Teni case testing
+
+This candidate is off by default. It is exclusively for the named Access Bank inbound worker and approved synthetic testers. It does not change database activation, dashboard, outbound calling or the shared queue. Never put the archive, identities, secrets, prompt export or case database in Git.
+
+The worker binds seven tools to the verified SIP participant on the dedicated trunk and room prefix, with both agent and business pinned. The caller cannot be supplied by the model. The local adapter accepts a dedicated bearer over loopback on port 18205. It binds new cases to this tenant and caller using a persistent private SQLite index. Resolve a four-digit suffix only inside that index. Never fall back to a global padded number. Require exactly one match and recheck the AICC case number, caller and configured owner before every operation. Never expose internal notes. Historical records are excluded. SIP caller ID is not banking authentication. Keep this restricted to synthetic test lines.
+
+## Test and rollback
+
+1. Run Python tests, Rust CI and an isolated AICC sandbox lifecycle before any promotion. Require a dedicated test owner with outbound notifications and callbacks disabled. No production case credentials or real customer data. Verify failure on wrong caller, wrong tenant, duplicate suffix, missing identity, timeout, denied confirmation and closed edits.
+2. Retain the old worker image and configuration. Verify the route snapshot, rooms, jobs, egress and reservations. Switch only the dedicated worker at idle via reviewed releases. Never run two workers with the same registration. Validate the seven tools and original transfer/end-call tools, silence, interruptions, recording and unrelated routes.
+3. At idle restore the prior dedicated image and environment without the opt-in variables, verify registration and baseline dispatch. Stop only the new adapter after draining. Preserve its protected registry and reconcile any inconclusive AICC writes before retrying.

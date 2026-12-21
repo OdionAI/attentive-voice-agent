@@ -1,4 +1,5 @@
 //! Native RVC conversation coordinator and unchanged-provider wire adapters.
+mod access_cases;
 pub mod actions;
 pub(crate) mod banking;
 pub mod bootstrap;

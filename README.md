@@ -551,3 +551,7 @@ For iOS native approval audio recovery and physical-device checks, see
 [the SDK passkey guide](sdks/ios/PASSKEYS.md). This runs in the client and requires an app rebuild.
 The [iOS SDK](sdks/ios/README.md#in-call-audio-watchdog) also monitors local
 audio throughout foreground calls independently of passkey configuration.
+
+### Access Bank Teni case test candidate
+
+The [isolated case adapter](deployment/access_cases/README.md) is opt-in for the dedicated Access Bank SIP worker. It does not enable cases for other workers or change the dashboard active agent.

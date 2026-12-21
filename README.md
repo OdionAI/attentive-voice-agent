@@ -532,3 +532,6 @@ Keep it aligned with:
 
 The dedicated [Wema overlay](deployment/wema/README.md) supports Gemini 3.5
 Flash-Lite via Vertex AI. Model selection is local to the Wema worker.
+
+SAW includes a spoken offer of further help after a successful Wema demo
+airtime purchase, data purchase or transfer.

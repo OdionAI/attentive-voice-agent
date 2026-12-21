@@ -427,6 +427,7 @@ def attach(ctx: Any, session: Any, userdata: dict, active_config: dict) -> None:
     hydrate(ctx, userdata)
     bridge.preload_enabled = any(t.get('name') == 'wema_get_balance' for t in active_config.get('tools', []))
     if saved.scoped(userdata):
+        saved.bind_dispatch(bridge)
         active_config["_saw_saved_transfer"] = True
     userdata["_wema_passkey_bridge"] = bridge
     ctx.room.on("data_received", bridge.on_data)

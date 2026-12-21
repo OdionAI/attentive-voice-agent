@@ -12,6 +12,8 @@ pub(super) struct Gate {
     token: String,
     sample: Vec<i16>,
     pending: Vec<i16>,
+    profile: Option<Vec<u8>>,
+    enrollment: Option<oneshot::Receiver<Option<Vec<u8>>>>,
     quiet: usize,
     next: usize,
     decision: Option<oneshot::Receiver<Option<bool>>>,
@@ -40,6 +42,8 @@ impl Gate {
             token,
             sample: Vec::new(),
             pending: Vec::new(),
+            profile: None,
+            enrollment: None,
             quiet: 0,
             next: STEP * 2,
             decision: None,
@@ -55,6 +59,28 @@ impl Gate {
             if frame.iter().map(|s| i64::from(*s).pow(2)).sum::<i64>() >= 160 * 80 * 80 {
                 self.sample.extend_from_slice(frame);
                 if self.sample.len() == SEED {
+                    if !self.token.is_empty() {
+                        let body: Vec<u8> =
+                            self.sample.iter().flat_map(|v| v.to_le_bytes()).collect();
+                        let request = self
+                            .client
+                            .post("http://127.0.0.1:18208/enroll")
+                            .timeout(Duration::from_secs(3))
+                            .bearer_auth(&self.token)
+                            .body(body);
+                        let (tx, rx) = oneshot::channel();
+                        self.enrollment = Some(rx);
+                        tokio::spawn(async move {
+                            let profile = async {
+                                let resp = request.send().await.ok()?.error_for_status().ok()?;
+                                let data = resp.bytes().await.ok()?;
+                                (1..=8192).contains(&data.len()).then(|| data.to_vec())
+                            }
+                            .await;
+                            let _ = tx.send(profile);
+                        });
+                        self.sample.fill(0);
+                    }
                     return true;
                 }
             }
@@ -75,12 +101,31 @@ impl Gate {
         trace: &Trace,
         turn: u64,
     ) -> Option<Vec<i16>> {
+        if let Some(rx) = self.enrollment.as_mut() {
+            match rx.try_recv() {
+                Err(oneshot::error::TryRecvError::Empty) => {}
+                outcome => {
+                    self.enrollment = None;
+                    self.profile = outcome.ok().flatten();
+                    trace.emit(
+                        if self.profile.is_some() {
+                            "access_pvad_profile_ready"
+                        } else {
+                            "access_pvad_unavailable"
+                        },
+                        turn,
+                        0,
+                        json!({}),
+                    );
+                }
+            }
+        }
         if overlap != self.run {
             self.reset();
             self.run = overlap;
         }
         let Some(id) = overlap else { return Some(pcm) };
-        if self.sample.len() < SEED {
+        if self.profile.is_none() {
             return None;
         }
         let loud = pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>()
@@ -125,12 +170,10 @@ impl Gate {
             let (tx, rx) = oneshot::channel();
             self.decision = Some(rx);
             self.next = (self.pending.len() + STEP).min(WINDOW);
-            let body: Vec<u8> = self
-                .sample
-                .iter()
-                .chain(&self.pending)
-                .flat_map(|v| v.to_le_bytes())
-                .collect();
+            let profile = self.profile.as_ref()?;
+            let mut body = (profile.len() as u32).to_le_bytes().to_vec();
+            body.extend_from_slice(profile);
+            body.extend(self.pending.iter().flat_map(|v| v.to_le_bytes()));
             let request = self
                 .client
                 .post("http://127.0.0.1:18208/match")

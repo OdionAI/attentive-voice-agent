@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from agent.wema_caller_context import payload, account_snapshot
-from agent.wema_transfer import SAW, WEMA, amount_evidence, bank_key, caller_turns, ASK_AMOUNT
+from agent.wema_transfer import ONES, TENS, words, SAW, WEMA, amount_evidence, bank_key, caller_turns, ASK_AMOUNT
 
 NAME = "wema_prepare_saved_transfer"
 SCHEMA = {
@@ -34,7 +34,9 @@ On follow-up, retain the name and explicitly provided amount. Use the same saved
 transfer tool. Ask only the clarification returned. Never guess between matches.
 If no match or unavailable, offer manual bank and account entry. For explicit
 account numbers use wema_prepare_transfer as before. Wait for the application
-to read the verified preview. Only after a fresh yes use wema_execute_prepared
+to read the verified preview. Never narrate your own preview or ask for
+confirmation yourself. Always prepare again for a corrected or repeated amount.
+Never convert foreign currency. Ask for a new amount in naira. Only after a fresh yes use wema_execute_prepared
 with that operation_id, then wait for device approval. Never claim success early.
 """
 MANUAL = "I couldn't verify a saved recipient. Which bank and account number should I use?"
@@ -174,10 +176,45 @@ def resolve(rows, name, bank):
     return next(iter(matches.values())), None
 
 
+def amount_reply(text):
+    """A complete reply to the NGN question, never a substring or a conversion."""
+    text = text.lower().strip(" .,!?")
+    text = re.sub(r"^(?:i said|i mean|i meant|that's|that is|it's|make it)[ ,]+", "", text)
+    text = re.sub(r"^(?:₦|ngn\s*)\s*", "", text)
+    text = re.sub(r"(?:\s+naira)?(?:,?\s+please)?$", "", text).strip()
+    if re.fullmatch(r"(?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?", text):
+        value = text.replace(",", "")
+        return value if Decimal(value) > 0 else None
+    text = re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text).replace(" and ", " ")
+    numbers = {word: n for n, word in enumerate(ONES)}
+    numbers.update({word: n * 10 for n, word in enumerate(TENS) if word})
+    total = group = 0
+    for word in text.split():
+        if word in numbers:
+            group += numbers[word]
+        elif word == "hundred":
+            group *= 100
+        elif word in ("thousand", "million"):
+            total += group * (1000 if word == "thousand" else 1000000)
+            group = 0
+        else:
+            return None
+    value = total + group
+    if 0 < value < 10**9 and words(value) == text:
+        return str(value)
+    return None
+
+
 def money(turns, amount, asked, name, bank):
     value = str(amount or "").replace(",", "")
     if not re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", value) or Decimal(value) <= 0:
         return None
+    if turns and re.search(r"\b(?:he|she|they) said\b", turns[-1]):
+        return None
+    if asked and turns:
+        explicit = amount_reply(turns[-1])
+        if explicit:
+            return value if Decimal(explicit) == Decimal(value) else None
     # A name/bank-only clarification can follow an explicit transfer amount.
     # Never skip an intervening number, correction or change of currency.
     details = tokens(name) + tokens(bank)

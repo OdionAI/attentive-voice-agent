@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from agent.wema_turns import WemaAgent
 from agent import odion_stt, odion_tts, wema_batch, wema_speech
 from agent.wema_caller_context import BUSINESS
 

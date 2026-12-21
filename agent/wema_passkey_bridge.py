@@ -114,6 +114,7 @@ class WemaPasskeyBridge:
         self.directory_lock = asyncio.Lock()
         self.saved_lock = asyncio.Lock()
         self.saved_confirmation = None
+        self.saved_request = None
         self.preload_enabled = False
         self.context_task: asyncio.Task | None = None
         self.progress: asyncio.Task | None = None
@@ -403,6 +404,7 @@ class WemaPasskeyBridge:
         self.amount_question_turn = None
         self.operations.clear()
         self.saved_confirmation = None
+        self.saved_request = None
         logger.info("[PASSKEY] outcome status=%s", data.get("status"))
         await self.say(text)
 
@@ -451,6 +453,8 @@ async def before_tool(ctx: Any, name: str, args: dict) -> dict | None:
         return None
     if is_wema(data) and bridge.flow.awaiting() and (name.startswith("wema_prepare_") or name == "wema_execute_prepared"):
         raise StopResponse()
+    if name.startswith("wema_prepare_"):
+        bridge.saved_request = None
     if name.startswith("wema_prepare_") and bridge.saved_confirmation:
         bridge.operations.pop(bridge.saved_confirmation[0], None)
         bridge.saved_confirmation = None
@@ -540,6 +544,8 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
     if bridge.saved_lock.locked() or bridge.flow.awaiting() or bridge.active_tools:
         return None
     async with bridge.saved_lock:
+        prior = bridge.saved_request
+        bridge.saved_request = None
         bridge.operations.clear()
         bridge.transfer_preview_end = None
         bridge.saved_confirmation = None
@@ -567,9 +573,13 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
             await bridge.queue_prompt(question)
             return None
         turn = len(bridge.session.history.items)
-        amount = saved.money(turns, args.get("amount"), bridge.amount_question_turn is not None
-                             and turn > bridge.amount_question_turn, name, bank)
+        continuing = bool(prior and prior[0] == cif and prior[1] == turns[:-1]
+                          and prior[2]["recipient_name"] == name and time.monotonic() < prior[3])
+        details = {k: v for k, v in args.items() if k != "amount"}
+        request = cif, turns, details, time.monotonic() + 120
+        amount = saved.money(turns, args.get("amount"), continuing, name, bank)
         if not amount:
+            bridge.saved_request = request
             bridge.amount_question_turn = turn
             await bridge.queue_prompt(ASK_AMOUNT)
             return None
@@ -602,6 +612,7 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
             operation = str(info.get("operation_id") or "")
             if bridge.operations.get(operation) == "transfer":
                 bridge.saved_confirmation = operation, cif, time.monotonic() + 120
+                bridge.saved_request = request
             return output
         except Exception:
             logger.warning("[WEMA] saved transfer verification failed")

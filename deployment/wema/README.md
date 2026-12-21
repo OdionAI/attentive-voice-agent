@@ -205,3 +205,10 @@ before the short bootstrap expires. Match the room, participant, business,
 agent, caller subject and customer ID on each lookup. Public web contacts
 (email or normalized phone), missing or conflicting identity and defaults
 cannot authorize lookup. Direct SDK calls retain their SDK metadata check.
+
+The Wema English worker routes short amount answers and first-person
+corrections for a matched payee through the saved-transfer tool. The model
+cannot read a substitute confirmation. Currency conflicts and reported
+speech require a fresh answer. Repeating an amount renews the verified
+preview and invalidates the prior operation. Approval still requires a
+fresh affirmative answer, the bound caller and device proof.

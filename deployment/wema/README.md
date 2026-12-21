@@ -199,3 +199,9 @@ account enquiry. Compare the name, account, code and NGN currency. This
 two-minute preview is local to the call. After spoken confirmation start
 the same device ceremony. Never submit its ID to a bank execution route.
 Wema Bank uses the normal connector preview, including its 035 mapping.
+
+For RVC rooms, verify the single-use dashboard dispatch during attachment,
+before the short bootstrap expires. Match the room, participant, business,
+agent, caller subject and customer ID on each lookup. Public web contacts
+(email or normalized phone), missing or conflicting identity and defaults
+cannot authorize lookup. Direct SDK calls retain their SDK metadata check.

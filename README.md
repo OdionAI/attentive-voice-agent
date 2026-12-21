@@ -555,3 +555,4 @@ audio throughout foreground calls independently of passkey configuration.
 SAW's dedicated Wema demo can prepare a transfer by a saved recipient's
 name or nickname. See [saved transfers](deployment/wema/README.md#saved-transfers).
 Other-bank saved recipients use an independently verified, demo-only preview.
+RVC calls verify the signed dashboard dispatch before using saved recipients.

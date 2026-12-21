@@ -106,3 +106,41 @@ def missing_detail(turns, args, *, asked_amount=False):
     if not re.fullmatch(r"\d{10}", account) or not sequences or re.sub(r"\D", "", sequences[-1]) != account:
         return ASK_ACCOUNT
     return None
+
+
+def transfer_confirmation(preview, args):
+    """Render only the verified connector fields. Never read a full account."""
+    if not isinstance(preview, dict) or preview.get("currency") != "NGN":
+        return None
+    amount = str(preview.get("amount") or "")
+    requested = str(args.get("amount") or "").replace(",", "")
+    if not all(re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", s) for s in (amount, requested)):
+        return None
+    value = Decimal(amount)
+    if value <= 0 or value != Decimal(requested):
+        return None
+    source = str(preview.get("source_account") or "")
+    recipient = str(preview.get("recipient_account") or "")
+    if not all(re.fullmatch(r"\d{10}", s) for s in (source, recipient)):
+        return None
+    if recipient != str(args.get("recipient_account")):
+        return None
+    selected = str(args.get("source_account") or "")
+    if selected and not source.endswith(selected):
+        return None
+    name = str(preview.get("recipient_name") or "").strip()
+    bank = str(preview.get("bank_name") or "").strip()
+    if not name or not bank or re.search(r"\d{10}", name + bank):
+        return None
+    if bank_key(args.get("bank")) in WEMA and bank_key(bank) not in WEMA:
+        return None
+
+    def ending(number):
+        return " ".join(ONES[int(digit)] for digit in number[-4:])
+
+    naira, kobo = divmod(int(value * 100), 100)
+    money = words(naira) + " naira"
+    if kobo:
+        money += " and " + words(kobo) + " kobo"
+    return (f"I can transfer {money} to {name} at {bank}, account ending {ending(recipient)}, "
+            f"from your account ending {ending(source)}. Should I go ahead?")

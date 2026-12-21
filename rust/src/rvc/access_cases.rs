@@ -50,6 +50,37 @@ const DETAILS: [&str; 7] = [
     "channel",
 ];
 
+pub(super) fn asks_time(text: &str) -> bool {
+    let t = text.to_lowercase();
+    [
+        "current time",
+        "time is it",
+        "what time is",
+        "today's date",
+        "date today",
+    ]
+    .iter()
+    .any(|phrase| t.contains(phrase))
+}
+pub(super) fn asks_for_human(text: &str) -> bool {
+    let t = text.to_lowercase().replace('’', "'");
+    if [
+        "don't",
+        "do not",
+        "not transfer",
+        "no transfer",
+        "don't want",
+        "not a human",
+        "no need",
+        "never transfer",
+    ]
+    .iter()
+    .any(|p| t.contains(p))
+    {
+        return false;
+    }
+    regex::Regex::new(r"\b(talk|speak|connect|transfer|put me through|want|need|get me)\b.{0,45}\b(human|agent|person|representative|staff|adviser|advisor|customer service)\b|^(please )?(human|live agent|human agent|operator)( please)?[.!?]*$").unwrap().is_match(&t)
+}
 pub(super) fn known(name: &str) -> bool {
     TOOLS.iter().any(|(n, _)| *n == name)
 }
@@ -207,6 +238,16 @@ pub(super) fn safe_speech(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn case_priority() {
+        assert!(!asks_for_human(
+            "I have a failed transfer. Please file a case."
+        ));
+        assert!(!asks_for_human("Don't transfer me to an agent."));
+        assert!(asks_for_human("Please connect me to a human agent."));
+        assert!(!asks_time("It was yesterday at noon"));
+        assert!(asks_time("What time is it?"));
+    }
     #[test]
     fn private_speech() {
         for sample in [

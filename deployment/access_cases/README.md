@@ -11,3 +11,5 @@ The worker binds seven tools to the verified SIP participant on the dedicated tr
 3. At idle restore the prior dedicated image and environment without the opt-in variables, verify registration and baseline dispatch. Stop only the new adapter after draining. Preserve its protected registry and reconcile any inconclusive AICC writes before retrying.
 
 Customer progress can include a fixed acknowledgment of an AICC CaseUpdate on the verified case. Internal messages, staff names, email and SMS remain private. A closure reason requires an explicitly approved mapping.
+
+The dedicated worker optionally uses a private per-call pVAD gate. It gathers four seconds of voiced input from finalized turns and checks only interruptions against the caller sample. Overlapping speech is suppressed until enrollment or when scoring is unavailable. Wait until Teni finishes speaking in that case. Voice similarity is never account authentication. Complaint filing takes precedence, including a built-in Nigeria clock, and a transfer is offered to the model only following an explicit human request. Case writes still require separate consent.

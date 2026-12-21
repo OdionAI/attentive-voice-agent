@@ -555,3 +555,4 @@ audio throughout foreground calls independently of passkey configuration.
 ### Access Bank Teni case test candidate
 
 The [isolated case adapter](deployment/access_cases/README.md) is opt-in for the dedicated Access Bank SIP worker. It does not enable cases for other workers or change the dashboard active agent.
+The case test path buffers model speech and masks long digit sequences before synthesis. Use fictional data only.

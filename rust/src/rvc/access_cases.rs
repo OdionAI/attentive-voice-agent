@@ -92,6 +92,7 @@ pub(super) fn install(s: &VerifiedSession, c: &mut AgentContext) -> Result<(), S
         return Err("unrecognized case prompt".into());
     }
     c.instructions = prompt;
+    c.instructions.push_str("\nNever repeat an account or phone number. Say 'the number you provided'. Once the caller supplies four case digits and requests a lookup, immediately invoke the requested tool. The application handles confirmation. Do not ask for confirmation yourself.");
     c.tts_voice_id = "nneka".into();
     for (name, _) in TOOLS {
         c.tools
@@ -196,9 +197,29 @@ pub(super) async fn execute(s: &VerifiedSession, call: &Call) -> ActionResult {
     }
     ActionResult::unknown()
 }
+// Apply across model chunks before publishing tokens or synthesizing speech.
+pub(super) fn safe_speech(text: &str) -> String {
+    static LONG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    LONG.get_or_init(||regex::Regex::new(r"(?i)\b(?:[0-9]|zero|oh|one|two|three|four|five|six|seven|eight|nine)(?:[\s,.:–—-]*(?:[0-9]|zero|oh|one|two|three|four|five|six|seven|eight|nine)){8,}\b").unwrap())
+        .replace_all(text, "the number you provided").into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_speech() {
+        for sample in [
+            "1234567890",
+            "1, 2, 3, 4, 5, 6, 7, 8, 9, 0",
+            "one two three four five six seven eight nine zero",
+            "123-456 7890",
+        ] {
+            assert_eq!(safe_speech(sample), "the number you provided");
+        }
+        let short = "7,000 naira. Case ending 2, 1, 1, 3.";
+        assert_eq!(safe_speech(short), short);
+    }
     #[test]
     fn scopes_and_references() {
         let mut c = AgentContext {

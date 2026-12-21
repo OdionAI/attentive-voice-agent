@@ -4339,7 +4339,9 @@ async fn generate(g: Generation) -> Result<(), String> {
                 .await
         }
     };
+    let private = super::access_cases::enabled(&p.config.agent_context, "case_status");
     let tokenizer = async move {
+        let mut buffered = String::new();
         let mut tokenizer = PhraseTokenizer::default();
         let mut bank_calls = Vec::new();
         let mut request_context = None;
@@ -4355,6 +4357,7 @@ async fn generate(g: Generation) -> Result<(), String> {
                         .await
                         .map_err(|_| "session closed")?;
                 }
+                LlmEvent::Text(text) if private => buffered.push_str(&text),
                 LlmEvent::Text(text) => {
                     token_events
                         .send(Internal::Token {
@@ -4405,6 +4408,19 @@ async fn generate(g: Generation) -> Result<(), String> {
                         std::future::pending::<()>().await;
                     }
                 }
+            }
+        }
+        if !buffered.is_empty() {
+            let text = super::access_cases::safe_speech(&buffered);
+            token_events
+                .send(Internal::Token {
+                    attempt: id,
+                    text: text.clone(),
+                })
+                .await
+                .map_err(|_| "session closed")?;
+            if speech && !is_prepared {
+                phrases.send(text).await.map_err(|_| "TTS closed")?;
             }
         }
         if speech && !is_direct && !is_prepared {

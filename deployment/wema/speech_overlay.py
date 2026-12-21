@@ -151,7 +151,13 @@ def stage(sources):
         fingerprint = sha256(source.encode()).hexdigest()
         if fingerprint == BEFORE[name]:
             source = fn(source)
-        if sha256(source.encode()).hexdigest() != AFTER[name]:
+        expected = AFTER[name]
+        if name == "/app/main.py":
+            if sha256(source.encode()).hexdigest() == expected:
+                source = edit(source, "from agent.salon_agent import SalonAgent",
+                              "from agent.wema_turns import WemaAgent as SalonAgent")
+            expected = "c687f739f1cc068d01540c13a89e0cffbcf920fc0180a04c66ee7cfb186cab4b"
+        if sha256(source.encode()).hexdigest() != expected:
             raise ValueError(f"Unverified Wema speech module {name}")
         compile(source, name, "exec")
         staged[name] = source

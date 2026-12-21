@@ -175,3 +175,27 @@ and LiveKit sender reports. A flat count alone may reflect silence suppression.
 These counters cannot measure device speaker playout. Check phone route,
 session interruptions and app lifecycle on the device. Never unmute a caller
 automatically or use a call recording for this check.
+
+## Saved transfers
+
+On the SAW demo the runtime adds wema_prepare_saved_transfer beside the
+configured transfer tool. Only the current SDK participant can supply the
+bound CIF through the existing caller context. The worker makes a read-only
+GET /api/Beneficiary/GetAllBeneficiaries/{cif} on the connector's documented
+development transfer origin. Never use bills B4, a default profile, a model
+supplied CIF, or frequent recipients as the saved list. No list is persisted
+or returned to the model. Lookup by name is distinct from entering digits.
+
+Ask for clarification on multiple matches and for the account and bank if
+unavailable. Prepare a unique saved NGN destination with the existing connector
+and check the bank code, account and verified account name before readback.
+Require the caller's explicit amount and preserve confirmation, passkey
+approval and demo-only completion. The SDK needs no new request fields.
+
+For other banks the general T4 directory can time out. Only in the SAW
+sandbox, use the bank code already returned by the saved transfer service,
+a fresh connector balance/ownership check, and the transfer service's T3
+account enquiry. Compare the name, account, code and NGN currency. This
+two-minute preview is local to the call. After spoken confirmation start
+the same device ceremony. Never submit its ID to a bank execution route.
+Wema Bank uses the normal connector preview, including its 035 mapping.

@@ -128,6 +128,27 @@ class TestCases(unittest.TestCase):
             "closed",
         )
 
+    def test_safe_event(self):
+        self.create()
+        event = dict(type="CaseUpdate", caseId="foreign", description="private")
+        self.fake.trace = [event]
+        def read():
+            return self.action("get_case_comments")["message"]
+        self.assertNotIn("updated", read())
+        event["caseId"] = "X1"
+        self.assertIn("updated", read())
+        self.assertNotIn("private", read())
+        self.fake.info["status"] = "Completed"
+        self.assertIn("closed", read())
+
+    def test_write_timeout(self):
+        def timeout(*args):
+            raise TimeoutError
+        self.fake.call = timeout
+        self.assertEqual(self.action("create_complaint_case", self.args)["status"], "unknown")
+        self.fake.call = self.fail
+        self.assertEqual(self.action("create_complaint_case", self.args)["status"], "unknown")
+
     def test_negative(self):
         self.create()
         self.fake.calls.clear()

@@ -328,6 +328,13 @@ class Cases:
                     and change.get("description") in safe
                 ):
                     return result(safe[change["description"]])
+            if closed(info):
+                return result("Your case is closed.")
+            if any(
+                event.get("type") == "CaseUpdate" and event.get("caseId") == cid
+                for event in trace
+            ):
+                return result("Your complaint details were updated. There is no further customer message available.")
             return result("There is no approved customer update available.")
         if closed(info):
             if name == "update_complaint_case":

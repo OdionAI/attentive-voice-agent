@@ -67,6 +67,7 @@ def main():
     args.add_argument('--airtime-demo', '--transaction-demo', dest='airtime_demo', choices=['on', 'off'])
     args.add_argument('--speech-profile', choices=('keep', 'off', 'english', 'dual'), default='keep')
     args.add_argument('--dual-verified', action='store_true')
+    args.add_argument('--use-gemini', action='store_true')
     options = args.parse_args()
     if run('hostname') != 'attentive-lagos-server':
         raise RuntimeError('Wrong server')
@@ -82,7 +83,10 @@ def main():
     if options.airtime_demo is not None:
         worker_env['WEMA_DEV_AIRTIME_DEMO'] = '1' if demo else '0'
         worker_env['WEMA_DEV_TRANSACTION_DEMO'] = '1' if demo else '0'
-    binds = old['HostConfig'].get('Binds') or []
+    binds = list(old['HostConfig'].get('Binds') or [])
+    if options.use_gemini:
+        from deployment.wema.vertex import verify
+        verify(old, worker_env, binds, run)
     source = next(Path(b.split(':')[0]) for b in binds if b.split(':')[1] == '/app/main.py')
     features = next(Path(b.split(':')[0]) for b in binds if b.split(':')[1] == '/app/agent/pre_rvc_features.py')
     speech = configure_speech(binds, worker_env, options.speech_profile, options.dual_verified)

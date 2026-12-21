@@ -130,10 +130,69 @@ def complaint_kind(label, reason):
     return "failed_transaction" if not label or key == "failed_transaction" else None
 
 
+def phase(info):
+    groups = {
+        "closed": {"closed", "completed", "complete"},
+        "resolved": {"resolved"},
+        "open": {"open", "new", "created", "reopened"},
+        "assigned": {"assigned"},
+        "pending": {"pending", "on hold", "suspended"},
+        "in progress": {"processing", "in progress", "inprogress"},
+    }
+    def classify(value):
+        return next((k for k, names in groups.items()
+                     if str(value).strip().lower() in names), None)
+    current = classify(info.get("status") or info.get("state"))
+    state = classify(info.get("state"))
+    terminal = {"closed", "resolved"}
+    if info.get("closedDate") and current not in terminal:
+        return None
+    if state and current != state and (state in terminal or current in terminal):
+        return None
+    return current
+
+
 def closed(info):
-    return bool(info.get("closedDate")) or str(
-        info.get("status") or info.get("state", "")
-    ).lower() in {"closed", "completed", "complete"}
+    return phase(info) == "closed"
+
+
+def stamp(value):
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return datetime.min
+
+
+def summary(info, trace, cfg, name):
+    status = phase(info)
+    if not status:
+        return result("I couldn't confirm the current status.", "unavailable")
+    terminal = status in {"closed", "resolved"}
+    events = sorted((e for e in trace if e.get("caseId") == info["id"]),
+                    key=lambda e: stamp(e.get("createdDate")), reverse=True)
+    latest = next((e for e in events if e.get("type") == "CustomerUpdate"), {})
+    message = cfg.get("approved_comments", {}).get(latest.get("description"))
+    reason = cfg.get("approved_reasons", {}).get(info.get("closedReason"))
+    date = stamp(info.get("closedDate") if terminal else info.get("lastModifiedDate"))
+    if date == datetime.min and events and not terminal:
+        date = stamp(events[0].get("createdDate"))
+    parts = ["Your case is " + status + "."]
+    if date != datetime.min:
+        parts.append(("Closed on " if terminal else "Last updated on ") +
+                     date.strftime("%d %B %Y") + ".")
+    if terminal:
+        if reason:
+            parts.append(reason)
+        elif status == "closed":
+            parts.append("I can't confirm the resolution from the closure record.")
+    else:
+        if message:
+            parts.append(message)
+        elif any(e.get("type") == "CaseUpdate" for e in events):
+            parts.append("Your complaint details were updated.")
+        elif name == "get_case_comments":
+            parts.append("There is no approved customer update available.")
+    return result(" ".join(parts))
 
 
 def describe(fields):
@@ -319,40 +378,12 @@ class Cases:
         cid, num = rows[0]
         info, trace = self.fetch(client, cid, phone)
         require(num == info["caseNo"])
-        if name == "get_case_comments":
-            # Never return free text from internal notes, email or SMS.
-            safe = self.cfg.get("approved_comments", {})
-            for change in reversed(trace):
-                if (
-                    change.get("type") == "CustomerUpdate"
-                    and change.get("description") in safe
-                ):
-                    return result(safe[change["description"]])
-            if closed(info):
-                return result("Your case is closed.")
-            if any(
-                event.get("type") == "CaseUpdate" and event.get("caseId") == cid
-                for event in trace
-            ):
-                return result("Your complaint details were updated. There is no further customer message available.")
-            return result("There is no approved customer update available.")
-        if closed(info):
-            if name == "update_complaint_case":
-                return result("This case is closed and cannot be edited.", "closed")
-            reason = self.cfg.get("approved_reasons", {}).get(info.get("closedReason"))
-            return result("Your case is closed." + (" " + reason if reason else ""))
         if name in READS:
-            state = str(info.get("status") or info.get("state", "")).lower()
-            if state in {
-                "open",
-                "new",
-                "assigned",
-                "processing",
-                "in progress",
-                "pending",
-            }:
-                return result("Your case is still open.")
+            return summary(info, trace, self.cfg, name)
+        if not phase(info):
             return result("I couldn't confirm the current status.", "unavailable")
+        if closed(info) or (phase(info) == "resolved" and name == "update_complaint_case"):
+            return result("This case is " + phase(info) + " and cannot be edited.", "closed")
         if name == "close_complaint_case":
             client.call(
                 "status/update",

@@ -107,10 +107,10 @@ class TestCases(unittest.TestCase):
         self.assertIn("open", self.action("case_status")["message"])
         self.fake.trace = [
             dict(type="Internal", description="private"),
-            dict(type="CustomerUpdate", description="approved"),
+            dict(type="CustomerUpdate", caseId="X1", description="approved"),
         ]
         self.assertEqual(
-            self.action("get_case_comments")["message"], "Review underway."
+            self.action("get_case_comments")["message"], "Your case is open. Review underway."
         )
         self.assertEqual(
             self.action("update_complaint_case", dict(self.ref, amount="35"), "2")[
@@ -127,6 +127,23 @@ class TestCases(unittest.TestCase):
             ],
             "closed",
         )
+
+    def test_summary(self):
+        self.create()
+        self.fake.info.update(status="Pending", lastModifiedDate="2026-12-21 17:17:16")
+        self.fake.trace = [dict(type="CustomerUpdate", caseId="foreign", description="approved")]
+        update = self.action("case_status")["message"]
+        self.assertIn("pending", update)
+        self.assertIn("21 December 2026", update)
+        self.assertNotIn("Review", update)
+        self.fake.info.update(status="Resolved")
+        self.assertIn("resolved", self.action("case_status")["message"])
+        self.fake.info.update(state="Open", closedDate="2026-12-21 17:17:16")
+        self.assertEqual(self.action("case_status")["status"], "unavailable")
+        self.fake.info.update(status="Completed", state="Completed", closedReason="private")
+        update = self.action("case_status")["message"]
+        self.assertNotIn("private", update)
+        self.assertIn("can't confirm", update)
 
     def test_safe_event(self):
         self.create()

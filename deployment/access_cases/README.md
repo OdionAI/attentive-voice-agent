@@ -13,3 +13,10 @@ The worker binds seven tools to the verified SIP participant on the dedicated tr
 Customer progress can include a fixed acknowledgment of an AICC CaseUpdate on the verified case. Internal messages, staff names, email and SMS remain private. A closure reason requires an explicitly approved mapping.
 
 The dedicated worker optionally uses a private per-call pVAD gate. It gathers four seconds of voiced input from finalized turns and checks only interruptions against the caller sample. Overlapping speech is suppressed until enrollment or when scoring is unavailable. Wait until Teni finishes speaking in that case. Voice similarity is never account authentication. Complaint filing takes precedence, including a built-in Nigeria clock, and a transfer is offered to the model only following an explicit human request. Case writes still require separate consent.
+
+For the r4 trial, retain the same phone and owner checks. Read live case
+status, state, modification/closure dates, matching history, approved comments
+and closure reasons. Closed alone does not establish resolution. Contradictions
+block edits. Never speak raw staff notes, identifiers, internal SLA deadlines
+or transaction details. Roll back the adapter to the previous immutable
+release with the same private registry while idle.

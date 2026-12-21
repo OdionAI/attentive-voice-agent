@@ -562,3 +562,9 @@ name or nickname. See [saved transfers](deployment/wema/README.md#saved-transfer
 Other-bank saved recipients use an independently verified, demo-only preview.
 RVC calls verify the signed dashboard dispatch before using saved recipients.
 SAW routes saved-recipient amount corrections through a verified preview before confirmation.
+
+On the dedicated Teni trial worker, ACCESS_PVAD_TOKEN opts the approved test
+lines into loopback speaker gating during playback. Collect four seconds of
+voiced caller audio in memory per call. Suppress interruptions until ready or
+when matching is unavailable. Ordinary listening remains enabled. Prioritize
+complaints and require explicit requests for human handoff.

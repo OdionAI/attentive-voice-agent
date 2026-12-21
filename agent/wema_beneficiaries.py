@@ -1,5 +1,7 @@
 """Call-scoped saved payees for the dedicated SAW development worker."""
+import asyncio
 import os
+import uuid
 import re
 import unicodedata
 from decimal import Decimal
@@ -7,7 +9,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from agent.wema_caller_context import payload
+from agent.wema_caller_context import payload, account_snapshot
 from agent.wema_transfer import SAW, WEMA, amount_evidence, bank_key, caller_turns, ASK_AMOUNT
 
 NAME = "wema_prepare_saved_transfer"
@@ -61,14 +63,14 @@ def customer(bridge):
     return None
 
 
-async def fetch(cif):
+async def _get(path):
     origin = os.environ["WEMA_SAVED_TRANSFER_ORIGIN"]
     url = urlsplit(origin)
     if url.scheme != "https" or not url.netloc.endswith(".apps.alatarodev.westeurope.aroapp.io") or url.path or url.query or url.fragment:
         raise ValueError("Invalid transfer origin")
     # Keep the caller ID out of HTTP request logs and never forward connector credentials.
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as client:
-        async with client.get(origin + "/api/Beneficiary/GetAllBeneficiaries/" + cif,
+        async with client.get(origin + path,
                               allow_redirects=False, headers={"Accept": "application/json"}) as response:
             if response.status != 200:
                 raise ValueError("Lookup unavailable")
@@ -78,8 +80,14 @@ async def fetch(cif):
                 if len(raw) > 2_000_000:
                     raise ValueError("Response too large")
             result = payload(raw.decode())
-    rows = result.get("result")
-    if result.get("hasError") is not False or not isinstance(rows, list):
+    if result.get("hasError") is not False:
+        raise ValueError("Bank read failed")
+    return result.get("result")
+
+
+async def fetch(cif):
+    rows = await _get("/api/Beneficiary/GetAllBeneficiaries/" + cif)
+    if not isinstance(rows, list):
         raise ValueError("Invalid saved recipients")
     return rows
 
@@ -172,3 +180,37 @@ def grounded(turns, name, bank):
                 return False
         return True
     return False
+
+
+DEMO_PREFIX = "saved-demo-"
+
+
+async def interbank_demo(bridge, row, body):
+    """Read-only simulation. The directory is redundant for a saved, verified code."""
+    code, account = body["bank"], body["recipient_account"]
+    if not scoped(bridge.userdata) or not (re.fullmatch(r"\d{3}(?:\d{3})?", code)
+                                           and re.fullmatch(r"\d{10}", account)):
+        raise ValueError("Invalid saved destination")
+    funds, recipient = await asyncio.gather(
+        bridge.post("/v1/tools/wema_get_balance", {}, silent=True),
+        _get(f"/api/Shared/AccountNameEnquiry/{code}/{account}"))
+    snapshot = {}
+    if not account_snapshot(snapshot, funds):
+        raise ValueError("Cannot verify debit account")
+    selected = body.get("source_account") or snapshot["wema_preferred_account"]
+    if not re.fullmatch(r"\d{4}|\d{10}", selected):
+        raise ValueError("Invalid source account")
+    sources = [a for a in snapshot["wema_accounts"] if a["account_number"].endswith(selected)]
+    if len(sources) != 1 or sources[0]["currency"] != "NGN":
+        raise ValueError("Ambiguous debit account")
+    if Decimal(sources[0]["available_balance"]) < Decimal(body["amount"]):
+        return {"status": "blocked", "message": "There are insufficient funds for that transfer."}
+    if (not isinstance(recipient, dict) or recipient.get("bankCode") != code
+            or recipient.get("accountNumber") != account or recipient.get("currency") != "NGN"
+            or not same_name(row["destinationAccountName"], recipient.get("accountName"))):
+        raise ValueError("Name enquiry does not match")
+    preview = dict(source_account=sources[0]["account_number"], recipient_account=account,
+                   recipient_name=recipient["accountName"], bank_name=row["destinationBankName"],
+                   bank_code=code, amount=body["amount"], currency="NGN")
+    return {"status": "prepared", "data": {"operation_id": DEMO_PREFIX + uuid.uuid4().hex,
+                                            "preview": preview, "demo": True}}

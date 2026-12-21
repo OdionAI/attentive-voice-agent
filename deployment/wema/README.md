@@ -191,3 +191,11 @@ unavailable. Prepare a unique saved NGN destination with the existing connector
 and check the bank code, account and verified account name before readback.
 Require the caller's explicit amount and preserve confirmation, passkey
 approval and demo-only completion. The SDK needs no new request fields.
+
+For other banks the general T4 directory can time out. Only in the SAW
+sandbox, use the bank code already returned by the saved transfer service,
+a fresh connector balance/ownership check, and the transfer service's T3
+account enquiry. Compare the name, account, code and NGN currency. This
+two-minute preview is local to the call. After spoken confirmation start
+the same device ceremony. Never submit its ID to a bank execution route.
+Wema Bank uses the normal connector preview, including its 035 mapping.

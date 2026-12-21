@@ -176,10 +176,44 @@ class SavedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_interbank_code_and_name_verification(self):
         self.fetch.return_value = [dict(ROW, destinationBankCode="000003", destinationBankName="Example Bank")]
-        self.preview.update(bank_code="000003", bank_name="Example Bank")
+        account = dict(account_number="0000000001", currency="NGN", available_balance="9000")
+        self.bridge.post.return_value = {"status": "ok", "data": {"accounts": [account]}}
+        verified = dict(accountNumber=ROW["destinationAccountNumber"], bankCode="000003",
+                        accountName="MUSA ADA", currency="NGN")
         self.say("Transfer five thousand naira to Ada at Example Bank")
-        self.assertEqual((await self.call(**ARGS, bank="Example Bank"))["status"], "prepared")
-        self.assertEqual(self.bridge.post.call_args.args[1]["bank"], "000003")
+        with patch.object(saved, "_get", new_callable=AsyncMock) as enquiry:
+            for change in (dict(bankCode="035"), dict(accountName="Ada James"), dict(currency="USD"),
+                           dict(accountNumber="1111111111")):
+                enquiry.return_value = dict(verified, **change)
+                self.assertEqual((await self.call(**ARGS, bank="Example Bank"))["status"], "blocked")
+                self.assertFalse(self.bridge.operations)
+            enquiry.return_value = verified
+            account["available_balance"] = "1"
+            self.assertEqual((await self.call(**ARGS, bank="Example Bank"))["status"], "blocked")
+            account["available_balance"] = "9000"
+            result = await self.call(**ARGS, bank="Example Bank")
+            enquiry.assert_awaited_with("/api/Shared/AccountNameEnquiry/000003/0102345678")
+        self.assertEqual(result["status"], "prepared")
+        operation = result["data"]
+        self.assertTrue(operation["operation_id"].startswith(saved.DEMO_PREFIX))
         self.say("No, cancel it")
-        self.assertEqual((await self.confirm())["status"], "blocked")
+        self.assertEqual((await before_tool(self.ctx, EXEC, operation))["status"], "blocked")
         self.assertFalse(self.bridge.operations)
+
+    async def test_local_approval_and_expiry(self):
+        from livekit.agents import StopResponse
+        import time
+        op = saved.DEMO_PREFIX + 'test'
+        self.bridge.operations[op] = "transfer"
+        self.bridge.saved_confirmation = op, "Rtest", time.monotonic() + 120
+        self.bridge.transfer_preview_end = 0
+        self.say("yes")
+        with patch.object(self.bridge, "start_approval", new_callable=AsyncMock,
+                          return_value={"status": "ceremony_started"}) as approve:
+            with self.assertRaises(StopResponse):
+                await before_tool(self.ctx, EXEC, {"operation_id": op})
+            approve.assert_awaited_once_with("transfer", op)
+            self.bridge.saved_confirmation = op, "Rtest", time.monotonic() - 1
+            self.assertEqual((await before_tool(self.ctx, EXEC, {"operation_id": op}))["status"], "blocked")
+            self.assertFalse(self.bridge.operations)
+        self.bridge.post.assert_not_called()

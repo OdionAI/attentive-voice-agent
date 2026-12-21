@@ -139,3 +139,17 @@ app host. Never add it to a release or image. A synthetic streaming check runs
 before draining calls. Repeat with verify_only=false to apply. Keep speech and
 demo inputs unchanged. Restore the retained previous container after draining
 calls for rollback. The December 13 container requires funded DeepSeek access.
+
+## Transfer and device feedback
+
+The Wema tool hooks check caller messages for the destination bank, ten
+recipient digits and an explicit matching amount before preparation. Unclear
+amounts or currencies need clarification. Airtime and data defaults are
+unchanged. SAW can resolve Wema/ALAT directly using the connector's scoped
+035 mapping. The connector still verifies the recipient and funds. Optional
+directory requests have a two-second budget and stop after a failure for the
+call. No transfer is retried automatically.
+
+On a new device ceremony the worker queues the Face ID instruction once and
+suppresses the model's automatic post-tool response. The bridge speaks the
+actual outcome. Keep the Wema worker's passkey and demo flags unchanged.

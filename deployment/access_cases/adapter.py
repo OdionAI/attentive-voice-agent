@@ -25,7 +25,7 @@ FIELDS = dict(
 READS = {"get_case_comments", "get_case_closure", "case_status"}
 WRITES = {"create_complaint_case", "update_complaint_case", "close_complaint_case"}
 UNAVAILABLE = (
-    "I couldn't verify a unique case for this line. Would you like human assistance?"
+    "I couldn't verify a unique case for this line. Please check the last four digits and use the line that logged the case."
 )
 
 
@@ -295,7 +295,7 @@ class Cases:
                     if row and row[0]:
                         return json.loads(row[0])
                     return result(
-                        "I couldn't confirm that request. Please ask for human assistance.",
+                        "I couldn't confirm that request. Please check the case status before trying again.",
                         "unknown",
                     )
         try:
@@ -305,7 +305,7 @@ class Cases:
                 response = self.existing(client, phone, party, name, args)
         except Exception:
             return result(
-                "I couldn't confirm the case result. Would you like human assistance?",
+                "I couldn't confirm the case result. Please check the status again later.",
                 "unknown",
             )
         if name in WRITES:

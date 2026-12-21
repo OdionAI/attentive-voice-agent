@@ -145,6 +145,23 @@ class TestCases(unittest.TestCase):
         self.assertNotIn("private", update)
         self.assertIn("can't confirm", update)
 
+    def test_order_and_unknown_notes(self):
+        self.create()
+        self.fake.trace = [
+            dict(caseId="X1", type="CustomerUpdate", description="approved",
+                 createdDate="2026-12-20 10:00:00"),
+            dict(caseId="X1", type="CustomerUpdate", description="private",
+                 createdDate="2026-12-21 10:00:00"),
+        ]
+        for _ in range(2):
+            reply = self.action("case_status")["message"]
+            self.assertNotIn("Review", reply)
+            self.assertNotIn("private", reply)
+            self.fake.trace.reverse()
+        reply = self.action("case_status", caller="fixture-B")
+        self.assertNotIn("human", reply["message"])
+        self.assertEqual(reply["status"], "unavailable")
+
     def test_safe_event(self):
         self.create()
         event = dict(type="CaseUpdate", caseId="foreign", description="private")

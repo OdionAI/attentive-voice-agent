@@ -195,3 +195,7 @@ caller logic are changed by this package.
 See [the API contract](../../docs/attentive/call-api.md) for the existing POC
 bootstrap's security limits. A custom `CallCredentialProvider` can later obtain
 credentials from the customer's trusted backend without changing call controls.
+
+During native passkey approval, a connected iOS call with an enabled microphone
+checks audio after dismissal. See [passkey audio recovery](PASSKEYS.md#call-audio)
+for scope and device verification.

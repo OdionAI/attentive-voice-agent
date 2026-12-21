@@ -6,6 +6,21 @@ internal import AttentiveRTC
 final class RealtimeCallTransport: NSObject, CallTransport {
     var onEvent: ((CallEvent) -> Void)?
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)?
+    #if os(iOS)
+    private var approvalAudio: ApprovalAudioRecovery?
+
+    func beginApprovalAudioCheck() -> (() -> Void)? {
+        approvalAudio?.cancel()
+        guard passkeysEnabled, transportConnected, !closing, microphone.enabled else { return nil }
+        let check = ApprovalAudioRecovery { [weak self] in
+            guard let self else { return false }
+            return self.transportConnected && !self.closing && self.microphone.enabled
+        }
+        approvalAudio = check
+        return { [weak check] in check?.dismissed() }
+    }
+    #endif
+
     private var passkeysEnabled = false
     private var passkeyDiagnostics: PasskeyDiagnostics?
     private var passkeyPeer: Participant.Identity?
@@ -87,6 +102,10 @@ final class RealtimeCallTransport: NSObject, CallTransport {
 
     func disconnect() async {
         closing = true
+        #if os(iOS)
+        approvalAudio?.cancel()
+        approvalAudio = nil
+        #endif
         transportConnected = false
         passkeyPeer = nil
         onPasskeyEvent?(.unavailable)

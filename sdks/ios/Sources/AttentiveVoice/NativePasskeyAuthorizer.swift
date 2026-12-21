@@ -12,9 +12,14 @@ final class NativePasskeyAuthorizer: NSObject, PasskeyAuthorizing, ASAuthorizati
     private var backgroundObserver: NSObjectProtocol?
     private let diagnostics: PasskeyDiagnostics?
 
-    init(diagnostics: PasskeyDiagnostics? = nil, anchor: @escaping () -> UIWindow?) {
+    private let beginAudioCheck: () -> (() -> Void)?
+
+    init(diagnostics: PasskeyDiagnostics? = nil,
+         beginAudioCheck: @escaping () -> (() -> Void)? = { nil },
+         anchor: @escaping () -> UIWindow?) {
         self.diagnostics = diagnostics
         self.anchor = anchor
+        self.beginAudioCheck = beginAudioCheck
         super.init()
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -63,6 +68,8 @@ final class NativePasskeyAuthorizer: NSObject, PasskeyAuthorizing, ASAuthorizati
         self.controller = controller
         controller.delegate = self
         controller.presentationContextProvider = self
+        let finishAudioCheck = beginAudioCheck()
+        defer { finishAudioCheck?() }
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             diagnostics?.record(.presentation, .requested)

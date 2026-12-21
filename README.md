@@ -546,3 +546,6 @@ the amount and the last four digits of each account.
 Wema's English session holds check-ins while speech recognition is active and
 uses recent caller details for transfer follow-ups. Wema media diagnostics
 report packet movement and mute state without recording audio.
+
+For iOS native approval audio recovery and physical-device checks, see
+[the SDK passkey guide](sdks/ios/PASSKEYS.md). This runs in the client and requires an app rebuild.

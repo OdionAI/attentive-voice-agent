@@ -1,0 +1,61 @@
+name: SDK review build
+on:
+  push:
+    branches: [task/wema-ios-audio-1221]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: sdks/ios
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify candidate and compile sample
+        run: |
+          set -eo pipefail
+          xcodebuild -version
+          root=.build/binary-release-0.1.19
+          node script/build_binary_release.mjs 0.1.19 || { grep -h 'error:' "$root"/*.log | tail -30; exit 1; }
+          node script/verify_binary_release.mjs "$root/package"
+          (cd "$root/package" && shasum -a 256 -c ../SHA256SUMS >/dev/null)
+          project=$(node script/create_binary_test_app.mjs "$root/package")
+          xcodebuild -project "$project" -scheme AttentiveSample -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/sample CODE_SIGNING_ALLOWED=NO build | tail -20
+          shasum -a 256 "$root"/*.zip
+          tar -cf "$RUNNER_TEMP/review.tar" -C "$root" attentive-ios-sdk-0.1.19.zip package/release.json SHA256SUMS
+          cat > "$RUNNER_TEMP/cert.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIID+jCCAmKgAwIBAgIUQN/d2xvABGy0ysN9WkluEHxttIcwDQYJKoZIhvcNAQEL
+          BQAwHTEbMBkGA1UEAwwSTG9jYWwgQnVpbGQgUmV2aWV3MB4XDTI2MTIyMTEyMDgx
+          OFoXDTI2MTIyNDEyMDgxOFowHTEbMBkGA1UEAwwSTG9jYWwgQnVpbGQgUmV2aWV3
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxh8aUqw+qxE/Jv7OKlgK
+          PoWi+N3wGccv/ssQNYPJOTHoGH14Sm9Y7vdPi13LMJhYh7gMAU18FgdlHW1TA/h5
+          wjR/6NqaKOFiCsP3/uCctIUzXNevnNmUy/8uUyJm0zn6KfoxL5bfM9dE9Sclof8o
+          8//yG/fPNVPIHZQ0g3u5NAkuGgkorBXGtQEJRAm4+M+1+UGivhxyQUJ5ifivbf3O
+          Ig0a6j42z3eAa5ads9T07raX5zu/cb5rxZ09eQL5TnSSWdbdhOOx5BCzhmiIJuhH
+          niT8YDbkMzo2oP/lstKt2Mi9ysaMT4grJ2AA/ABWf88fxrQmrLSCU2YJJJn/14bA
+          UYwCJdipSOSpDm+QCIrRSZGIWggsqQKcwNoTs9ffYFMAVlQVtlYCs2+qUGJ0LoXe
+          fW4WClR0WV6VBQwHd4kGpRMYJ10nJKs/0M0Wn27iv4MIk5YhpkgWtUbasMKD3ZUx
+          mvFhkrtwiXrs44igzuRUpPRfR6IH1faAsEv80frQbSUdAgMBAAGjMjAwMB0GA1Ud
+          DgQWBBSCjI2hUIxWBWvhQnWhGx5kI+qbMDAPBgNVHRMBAf8EBTADAQH/MA0GCSqG
+          SIb3DQEBCwUAA4IBgQCtiUW5JXqvscQUzRKn0sB3N6avEETsX8GaG1KrGmBrAAKw
+          3mi+lnZC+TPlg3uQMkxzzMj55O87FsgMfreuaW/hv6EefO0XBxIKGlAskAB6Ki1B
+          Gfi/7RKbR7GXWE/7Wf5LeIcFUrzw3E1P7Slx7Oovn0LWwgsZlrLxEyGbOZkvmmNF
+          n+w6EcK/odoO9GNN3IRnMYoDWE7M0zyjKcTCmCSvI0vtq/5x6V3yWDrg89e5shUJ
+          SauKYpMokOZK17gQsNs5qvyWZ7GzoWUTDu0e4MWCaDyo6o4n2pwBPaySDgdxRzIK
+          vQJudO3SFDdOtbKnIHT+tBW0EuC240oeljeOJU2fVnmXPZYepaZJaczUWgxl0OD9
+          oQ4pQ7yzNhHb3JKZaKwDIaCpt9kuniz7GQy+czAepMsG9lHYkouY5Ig3aYCRA5Q7
+          PpjJk85J+8DRDUIsU6tADwCt1BcvccF6Rl0m8ITpUtIDtvRzRMDPzsM3fXqWzRHS
+          XQub9LGhYY/ZKjmyfIs=
+          -----END CERTIFICATE-----
+          PEM
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -aes256 -binary -in "$RUNNER_TEMP/review.tar" -outform DER -out review.cms "$RUNNER_TEMP/cert.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-review
+          path: sdks/ios/review.cms
+          retention-days: 1

@@ -202,3 +202,8 @@ Validate a rebuilt app on hardware with two consecutive demo approvals.
 After each one verify the output route, audible reply, fresh upstream packets
 and recognition of a new phrase. Repeat with a headset, then cancel a prompt,
 mute and end the call. Confirm no speaker takeover or late microphone restart.
+
+The continuous call watchdog pauses while native authorization and its
+post-dismissal checks run. Outside that window, also test a long call without
+approvals, quiet pauses, switching to a headset and returning from another
+audio interruption. Check that the next phrase is recognized after each.

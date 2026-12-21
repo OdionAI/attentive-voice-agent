@@ -27,14 +27,18 @@ struct ApprovalAudioPolicy {
 
 #if os(iOS)
 @MainActor
-final class ApprovalAudioRecovery {
-    private let logger = Logger(subsystem: "AttentiveVoice", category: "ApprovalAudio")
+final class CallAudioRecovery {
+    private let logger = Logger(subsystem: "AttentiveVoice", category: "CallAudio")
     private let session = AVAudioSession.sharedInstance()
     private let manager = AudioManager.shared
     private let connected: () -> Bool
     private var policy: ApprovalAudioPolicy
     private var observers = Set<AnyCancellable>()
     private var recovery: Task<Void, Never>?
+    private var monitoring: Task<Void, Never>?
+    private let heartbeat = CaptureHeartbeat()
+    private var watchdog = CallAudioWatchdog()
+    private var approvalID: UUID?
     private var cancelled = false
     private let mode: AVAudioSession.Mode
     private let options: AVAudioSession.CategoryOptions
@@ -45,7 +49,7 @@ final class ApprovalAudioRecovery {
         self.connected = connected
         mode = session.mode
         options = session.categoryOptions
-        policy = ApprovalAudioPolicy(restoreSpeaker: session.currentRoute.outputs.first?.portType == .builtInSpeaker)
+        policy = ApprovalAudioPolicy(restoreSpeaker: false)
         let center = NotificationCenter.default
         center.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: DispatchQueue.main)
@@ -53,6 +57,7 @@ final class ApprovalAudioRecovery {
                 let info = event.userInfo
                 let ended = info?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue
                 let flags = AVAudioSession.InterruptionOptions(rawValue: info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                self?.pause()
                 self?.policy.interruption(resume: ended && flags.contains(.shouldResume))
             }.store(in: &observers)
         center.publisher(for: AVAudioSession.routeChangeNotification)
@@ -60,26 +65,59 @@ final class ApprovalAudioRecovery {
             .sink { [weak self] event in
                 guard let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+                self?.pause()
                 if [.newDeviceAvailable, .oldDeviceUnavailable, .override].contains(reason) {
                     self?.policy.restoreSpeaker = false
                 }
             }.store(in: &observers)
+        manager.add(localAudioRenderer: heartbeat)
+        monitoring = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, !self.cancelled else { return }
+                self.poll()
+            }
+        }
+    }
+
+    func pause() {
+        watchdog.pause()
+        _ = heartbeat.consume()
     }
 
     func cancel() {
+        guard !cancelled else { return }
         cancelled = true
+        monitoring?.cancel()
         recovery?.cancel()
+        manager.remove(localAudioRenderer: heartbeat)
         observers.removeAll()
     }
 
-    func dismissed() {
-        guard !cancelled, recovery == nil else { return }
+    func beginApproval() -> (() -> Void)? {
+        guard !cancelled else { return nil }
+        recovery?.cancel()
+        let id = UUID()
+        approvalID = id
+        pause()
+        policy.restoreSpeaker = session.currentRoute.outputs.first?.portType == .builtInSpeaker
+        return { [weak self] in self?.dismissed(id) }
+    }
+
+    private func dismissed(_ id: UUID) {
+        guard !cancelled, approvalID == id else { return }
         recovery = Task { [weak self] in
-            defer { self?.cancel() }
+            defer {
+                if self?.approvalID == id {
+                    self?.approvalID = nil
+                    self?.policy.restoreSpeaker = false
+                    self?.pause()
+                }
+            }
             // Check again after late route changes without feeding changes back into a timer.
             for delay in [200, 500, 1000, 2000] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-                guard let self, !self.cancelled, self.connected() else { return }
+                guard let self, !self.cancelled, self.approvalID == id, self.connected() else { return }
                 do { try self.repair() } catch {
                     self.logger.error("Audio recovery error code \((error as NSError).code, privacy: .public)")
                 }
@@ -87,7 +125,24 @@ final class ApprovalAudioRecovery {
         }
     }
 
-    private func repair() throws {
+    private func poll() {
+        let availability = manager.engineAvailability
+        let eligible = approvalID == nil && policy.mayResume && connected() &&
+            UIApplication.shared.applicationState == .active &&
+            manager.audioSession.isAutomaticConfigurationEnabled &&
+            availability.isInputAvailable && availability.isOutputAvailable
+        let route = session.currentRoute
+        let duplex = session.category == .playAndRecord && !route.inputs.isEmpty && !route.outputs.isEmpty
+        guard let fault = watchdog.check(now: ProcessInfo.processInfo.systemUptime, eligible: eligible,
+                                         running: manager.isEngineRunning, duplex: duplex,
+                                         receivedFrame: heartbeat.consume()) else { return }
+        logger.notice("Call audio recovery: \(String(describing: fault), privacy: .public)")
+        do { try repair(fault: fault) } catch {
+            logger.error("Audio recovery error code \((error as NSError).code, privacy: .public)")
+        }
+    }
+
+    private func repair(fault: CallAudioWatchdog.Fault? = nil) throws {
         let availability = manager.engineAvailability
         let route = session.currentRoute
         let output = route.outputs.first?.portType
@@ -99,14 +154,18 @@ final class ApprovalAudioRecovery {
                                    running: manager.isEngineRunning, receiver: output == .builtInReceiver,
                                    external: route.outputs.contains { ![.builtInSpeaker, .builtInReceiver].contains($0.portType) },
                                    prefersSpeaker: manager.audioSession.isSpeakerOutputPreferred)
-        guard action != .wait else { return }
+        let stalledCapture = fault == .captureStalled && automatic && policy.mayResume &&
+            UIApplication.shared.applicationState == .active && !heartbeat.consume()
+        guard action != .wait || stalledCapture else { return }
         if session.category != .playAndRecord {
             try session.setCategory(.playAndRecord, mode: mode, options: options)
         }
         try session.setActive(true)
-        if action == .restart && !manager.isEngineRunning {
+        let stillMissingRoute = fault == .incompleteRoute &&
+            (session.currentRoute.inputs.isEmpty || session.currentRoute.outputs.isEmpty)
+        if (action == .restart && !manager.isEngineRunning) || (stalledCapture && !heartbeat.consume()) || stillMissingRoute {
             // Preserve publications and mute state. RTC retains pending input/output requests.
-            logger.notice("Restarting stopped call audio engine")
+            logger.notice("Restarting call audio engine")
             do {
                 try manager.setEngineAvailability(.none)
                 try manager.setEngineAvailability(availability)

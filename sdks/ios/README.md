@@ -199,3 +199,15 @@ credentials from the customer's trusted backend without changing call controls.
 During native passkey approval, a connected iOS call with an enabled microphone
 checks audio after dismissal. See [passkey audio recovery](PASSKEYS.md#call-audio)
 for scope and device verification.
+
+### In-call audio watchdog
+
+On iOS, connected foreground calls with an enabled microphone and automatic
+audio management check engine state, input/output routes and microphone
+callback activity every two seconds. A silent frame counts as activity.
+The watchdog stores no audio and does not use speech levels or remote silence.
+It waits for repeated failures, backs off after repair attempts, and pauses
+during approval, mute, interruption, backgrounding and reconnection. Only
+the short post-approval checks can explicitly restore the previous speaker.
+This cannot detect every failure, including inaudible hardware output when
+the engine, routes and capture callbacks all appear healthy.

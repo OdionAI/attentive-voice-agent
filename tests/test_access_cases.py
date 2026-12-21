@@ -51,7 +51,7 @@ class TestCases(unittest.TestCase):
         self.args = dict(
             amount="25",
             account_number="fixture",
-            incident_time="yesterday",
+            incident_time="yesterday at 2pm",
             reason="test",
         )
         self.ref = dict(case_number="0042")
@@ -161,6 +161,21 @@ class TestCases(unittest.TestCase):
         reply = self.action("case_status", caller="fixture-B")
         self.assertNotIn("human", reply["message"])
         self.assertEqual(reply["status"], "unavailable")
+
+    def test_nigeria_time(self):
+        now = m.datetime.fromisoformat("2026-12-31T23:05:00+00:00")
+        for raw, expected in [
+            ("yesterday at 2pm", "14:00"),
+            ("yesterday at 10 in the morning", "10:00"),
+            ("2:15 p.m. yesterday", "14:15"),
+            ("yesterday 12 am", "00:00"),
+            ("yesterday at noon", "12:00"),
+        ]:
+            self.assertEqual(m.incident_time(raw, now), "2026-12-31 " + expected + " WAT")
+        for raw in ["yesterday", "yesterday at 2", "today at 2pm", "yesterday at 25:00"]:
+            self.assertIsNone(m.incident_time(raw, now))
+        self.create()
+        self.assertIn("14:00 WAT", self.fake.info["description"])
 
     def test_safe_event(self):
         self.create()

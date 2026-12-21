@@ -195,6 +195,39 @@ def summary(info, trace, cfg, name):
     return result(" ".join(parts))
 
 
+WAT = timezone(timedelta(hours=1))
+
+
+def incident_time(value, now):
+    text = value.lower().strip().replace(".", "")
+    if not re.search(r"\b(today|yesterday)\b", text):
+        return value
+    text = re.sub(r"\s+", " ", text.replace(",", " ")).strip()
+    text = re.sub(r"\s+wat$", "", text)
+    day = "yesterday" if "yesterday" in text else "today"
+    clock = re.fullmatch(rf"{day} (?:at )?(.+)|(?:at )?(.+?) {day}", text)
+    if not clock:
+        return None
+    raw = clock[1] or clock[2]
+    raw = {"noon": "12 pm", "midnight": "12 am"}.get(raw, raw)
+    match = re.fullmatch(
+        r"(\d{1,2})(?::([0-5]\d))?\s*(am|pm|in the morning|in the afternoon|in the evening)?", raw
+    )
+    if not match:
+        return None
+    hour, minute, period = int(match[1]), int(match[2] or 0), match[3]
+    if period:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (0 if period in ("am", "in the morning") else 12)
+    elif not match[2] or hour > 23 or (1 <= hour <= 12 and len(match[1]) == 1):
+        return None
+    when = now.astimezone(WAT).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if day == "yesterday":
+        when -= timedelta(days=1)
+    return when.strftime("%Y-%m-%d %H:%M WAT") if when <= now else None
+
+
 def describe(fields):
     return "\n".join(
         label + ": " + fields.get(k, "not provided") for k, label in FIELDS.items()
@@ -280,6 +313,11 @@ class Cases:
             if kind not in self.cfg["types"]:
                 return result("Please clarify the type of complaint.", "needs_details")
             args = dict(args, complaint_type=kind)
+        if "incident_time" in args:
+            timestamp = incident_time(args["incident_time"], datetime.now(WAT))
+            if not timestamp:
+                return result("Please confirm the incident date and time, including AM or PM.", "needs_details")
+            args = dict(args, incident_time=timestamp)
         client = self.client(self.cfg)
         if name in WRITES:
             key = req["request"]

@@ -20,3 +20,5 @@ and closure reasons. Closed alone does not establish resolution. Contradictions
 block edits. Never speak raw staff notes, identifiers, internal SLA deadlines
 or transaction details. Roll back the adapter to the previous immutable
 release with the same private registry while idle.
+
+On case creation and correction, resolve today and yesterday against Nigeria time before writing the incident description. Ask for missing or ambiguous times. Roll back to b5d9305 with the registry unchanged at idle.

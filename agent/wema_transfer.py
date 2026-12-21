@@ -1,0 +1,108 @@
+"""Caller-only evidence for Wema NGN transfer preparation."""
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+
+SAW = "f90e2db36e124b4f94fa905b83a2adfd"
+WEMA = {"wema", "wemabank", "wemabankplc", "alat", "alatbywema", "035"}
+ASK_AMOUNT = "How much would you like to transfer in naira?"
+ASK_BANK = "Which bank are you sending to?"
+ASK_ACCOUNT = "What is the recipient's ten-digit account number?"
+ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split()
+DIGITS = {word: str(i) for i, word in enumerate(ONES[:10])}
+DIGITS["oh"] = "0"
+NUMBER = re.compile(r"\b(?:" + "|".join(ONES + TENS[2:] + ["hundred", "thousand", "million"]) + r"|\d+(?:\.\d+)?)\b")
+
+
+def bank_key(text):
+    return re.sub("[^a-z0-9]", "", str(text or "").lower())
+
+
+def words(n):
+    if n < 20:
+        return ONES[n]
+    for divisor, label in ((1000000, "million"), (1000, "thousand"), (100, "hundred"), (10, "")):
+        if n >= divisor:
+            count, remainder = divmod(n, divisor)
+            prefix = words(count) + " " + label if label else TENS[count]
+            return prefix + (" " + words(remainder) if remainder else "")
+
+
+def caller_turns(session, start):
+    # Never use system examples, tool results, model speech or interim ASR.
+    items = session.history.items[start:]
+    turns = []
+    for item in items:
+        if getattr(item, "role", None) != "user":
+            continue
+        text = (item.text_content or "").lower().strip()
+        if re.search(r"\b(cancel|forget it|never mind|another transfer|new transfer|airtime|data bundle)\b", text):
+            turns.clear()
+        if text:
+            turns.append(text)
+    return turns[-12:]
+
+
+def stated_amount(text, amount):
+    """Accept a whole amount phrase, never a substring of a larger number."""
+    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
+    text = re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text).strip(" .,!?")
+    if re.search(r"\b(euros?|dollars?|pounds?|cedis?|usd|eur|gbp|kobo|not|don't|didn't|cancel|or|airtime|data|balance|minus|negative)\b|[$€£-]", text):
+        return False
+    # Strip a full account number before comparing money. Individual digit
+    # sequences (including split account fragments) are never money words.
+    text = re.sub(r"\b\d{10}\b", " ", text)
+    text = re.sub(r"\b(?:" + "|".join(DIGITS) + r")\b(?:[ ,]+(?:" + "|".join(DIGITS) + r")\b){2,}", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    tokens = list(NUMBER.finditer(text))
+    if not tokens:
+        return False
+    prefix, suffix = text[:tokens[0].start()], text[tokens[-1].end():]
+    phrase = text[tokens[0].start():tokens[-1].end()].replace(" and ", " ")
+    if re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", phrase):
+        matches = Decimal(phrase) == amount
+    else:
+        matches = amount == int(amount) and phrase == words(int(amount))
+    if not matches:
+        return False
+    # Require a transfer or money cue, or a standalone spoken amount.
+    return bool(re.search(r"(?:\b(?:send|transfer|amount is|make it|ngn)|₦)\s*$", prefix)
+                or re.match(r"\s*(?:naira|ngn)\b", suffix)
+                or (not prefix and suffix.strip(" .,") in ("", "please") and not phrase.isdigit()))
+
+
+def missing_detail(turns, args, *, asked_amount=False):
+    if not turns:
+        return ASK_AMOUNT
+    raw = str(args.get("amount") or "").replace(",", "")
+    if not re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", raw) or Decimal(raw) <= 0:
+        return ASK_AMOUNT
+    amount = Decimal(raw)
+    latest = turns[-1].strip(" .,!?")
+    # A bank/account answer can follow a clear amount. Never borrow one
+    # from an unrelated request, rejected proposal or previous transaction.
+    if len(turns) > 1 and (re.fullmatch(r"(?:wema|alat)(?: bank)?", latest)
+                           or re.fullmatch(r"(?:the account number is )?\d{10}", latest)):
+        latest = turns[-2]
+    if asked_amount and re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", latest.replace(",", "")):
+        latest = "transfer " + latest
+    if not stated_amount(latest, amount):
+        return ASK_AMOUNT
+    bank = bank_key(args.get("bank"))
+    text = " ".join(turns)
+    if bank in WEMA:
+        if not re.search(r"\b(?:wema|alat)\b", text):
+            return ASK_BANK
+    else:
+        name = bank.removesuffix("bank")
+        if len(name) < 3 or name.isdigit() or not any(
+                name in bank_key(t) for t in turns):
+            return ASK_BANK
+    account = str(args.get("recipient_account") or "")
+    digits = re.sub(r"\b(?:" + "|".join(DIGITS) + r")\b", lambda m: DIGITS[m[0]], text)
+    sequences = re.findall(r"(?<!\d)\d(?:[\s.,-]*\d){9}(?!\d)", digits)
+    if not re.fullmatch(r"\d{10}", account) or not sequences or re.sub(r"\D", "", sequences[-1]) != account:
+        return ASK_ACCOUNT
+    return None

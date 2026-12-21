@@ -535,3 +535,7 @@ Flash-Lite via Vertex AI. Model selection is local to the Wema worker.
 
 SAW includes a spoken offer of further help after a successful Wema demo
 airtime purchase, data purchase or transfer.
+
+Wema transfer preparation checks the caller's bank, recipient account and
+explicit NGN amount. The dedicated worker speaks the Face ID instruction
+and result directly. See [Wema overlay](deployment/wema/README.md).

@@ -6,10 +6,37 @@ internal import AttentiveRTC
 final class RealtimeCallTransport: NSObject, CallTransport {
     var onEvent: ((CallEvent) -> Void)?
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)?
+    #if os(iOS)
+    private var callAudio: CallAudioRecovery?
+    private var microphoneChanges = 0
+
+    private func monitorAudioIfNeeded() {
+        guard callAudio == nil, transportConnected, !closing, microphone.enabled else { return }
+        callAudio = CallAudioRecovery { [weak self] in
+            guard let self else { return false }
+            return self.transportConnected && !self.closing && self.microphoneChanges == 0 && self.microphone.enabled &&
+                self.room.connectionState == .connected && self.room.localParticipant.isMicrophoneEnabled()
+        }
+    }
+
+    func beginApprovalAudioCheck() -> (() -> Void)? {
+        guard passkeysEnabled, transportConnected, !closing, microphone.enabled else { return nil }
+        monitorAudioIfNeeded()
+        return callAudio?.beginApproval()
+    }
+    #endif
+
     private var passkeysEnabled = false
     private var passkeyDiagnostics: PasskeyDiagnostics?
     private var passkeyPeer: Participant.Identity?
-    private var transportConnected = false
+    private var transportConnected = false {
+        didSet {
+            #if os(iOS)
+            if transportConnected { monitorAudioIfNeeded() }
+            else { callAudio?.pause() }
+            #endif
+        }
+    }
     private static let passkeyTopic = "attentive.fido2.v1"
     private let room = Room()
     private var closing = false
@@ -59,6 +86,10 @@ final class RealtimeCallTransport: NSObject, CallTransport {
         }
         microphone.onChange = { [weak self] enabled in
             guard let self, !self.closing else { return }
+            #if os(iOS)
+            if enabled { self.monitorAudioIfNeeded() }
+            else { self.callAudio?.pause() }
+            #endif
             self.onEvent?(.microphoneChanged(enabled))
         }
         audioProbe = AgentAudioProbe(firstAudio: { [weak self] in
@@ -87,6 +118,10 @@ final class RealtimeCallTransport: NSObject, CallTransport {
 
     func disconnect() async {
         closing = true
+        #if os(iOS)
+        callAudio?.cancel()
+        callAudio = nil
+        #endif
         transportConnected = false
         passkeyPeer = nil
         onPasskeyEvent?(.unavailable)
@@ -102,6 +137,11 @@ final class RealtimeCallTransport: NSObject, CallTransport {
     }
 
     func setMicrophone(enabled: Bool) async throws {
+        #if os(iOS)
+        microphoneChanges += 1
+        callAudio?.pause()
+        defer { microphoneChanges -= 1 }
+        #endif
         try await microphoneActivation.setEnabled(enabled)
     }
 

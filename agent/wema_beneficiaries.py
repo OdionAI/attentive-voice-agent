@@ -48,6 +48,30 @@ def scoped(data):
             and bool(os.getenv("WEMA_SAVED_TRANSFER_ORIGIN")))
 
 
+def bind_dispatch(bridge):
+    """Consume the dashboard bootstrap once, never from caller-supplied data."""
+    ctx = bridge.ctx
+    room = str(getattr(ctx.room, "name", "") or "")
+    job = payload(getattr(getattr(ctx, "job", None), "metadata", ""))
+    if not room.startswith("rvc-livekit-") and "session_token" not in job:
+        return
+    bridge.saved_dispatch = None
+    try:
+        from latency_lab.session_identity import verify_session_token
+        claims = verify_session_token(str(job.get("session_token") or ""),
+                                      os.getenv("AGENT_CONFIG_SERVICE_TOKEN", ""))
+        subject = claims["end_user_id"]
+        # The public route supplies only an email or normalized +phone.
+        if ("@" in subject or subject.startswith("+") or subject != claims.get("voice_auth_owner")
+                or claims["room_name"] != room or not claims["participant_identity"]):
+            return
+        bridge.saved_dispatch = (room, claims["participant_identity"], subject,
+                                 claims["business_id"], claims["config_agent_id"],
+                                 claims["wema_context"]["customer_id"])
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return
+
+
 def customer(bridge):
     caller = bridge.caller()
     data = bridge.userdata
@@ -55,9 +79,20 @@ def customer(bridge):
         return None
     meta = payload(getattr(caller, "metadata", ""))
     context = meta.get("wema_context") or {}
-    if meta.get("identity_type") != "sdk" or not isinstance(context, dict):
+    if not isinstance(context, dict):
         return None
     cif = str(context.get("customer_id") or "").strip()
+    room = str(getattr(bridge.ctx.room, "name", "") or "")
+    if room.startswith("rvc-livekit-") or hasattr(bridge, "saved_dispatch"):
+        bound = getattr(bridge, "saved_dispatch", None)
+        business, agent = meta.get("business_id"), meta.get("config_agent_id")
+        if (not bound or bound != (room, caller.identity, meta.get("end_user_id"), business, agent, cif)
+                or meta.get("identity_type") not in (None, "sdk")
+                or str(business).replace("-", "").lower() != str(data.get("business_id")).replace("-", "").lower()
+                or str(agent).replace("-", "").lower() != SAW):
+            return None
+    elif meta.get("identity_type") != "sdk":
+        return None
     if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cif) and cif != "SDK_DIAGNOSTIC" and cif == data.get("wema_customer_id"):
         return cif
     return None

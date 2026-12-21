@@ -539,3 +539,6 @@ airtime purchase, data purchase or transfer.
 Wema transfer preparation checks the caller's bank, recipient account and
 explicit NGN amount. The dedicated worker speaks the Face ID instruction
 and result directly. See [Wema overlay](deployment/wema/README.md).
+
+The Wema transfer confirmation reads the verified preview directly, including
+the amount and the last four digits of each account.

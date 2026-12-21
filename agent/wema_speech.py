@@ -83,6 +83,7 @@ def configure(data, language, stt, tts):
         return
     stt.endpointing_vad.update_options(min_silence_duration=0.35, activation_threshold=0.45)
     stt._wema_batch = True
+    stt._wema_activity = data["_wema_activity"] = {}
     tts._wema_profile = profile
     tts._opts = replace(opt, frame_size_ms=40, initial_buffer_ms=200, retry_attempts=1)
     logger.info("Wema English speech profile enabled mode=%s", profile)

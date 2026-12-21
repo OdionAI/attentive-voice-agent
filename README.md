@@ -527,3 +527,8 @@ Update this README whenever changes affect:
 Keep it aligned with:
 
 - [`../SALES_GIRL_PLATFORM_STATUS.md`](/Users/woron/Documents/sales-girl/_generated_repos/SALES_GIRL_PLATFORM_STATUS.md)
+
+### Wema SAW model selection
+
+The dedicated [Wema overlay](deployment/wema/README.md) supports Gemini 3.5
+Flash-Lite via Vertex AI. Model selection is local to the Wema worker.

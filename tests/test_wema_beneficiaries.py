@@ -219,17 +219,27 @@ class SavedTests(unittest.IsolatedAsyncioTestCase):
         self.bridge.post.assert_not_called()
 
     def rvc(self, **changes):
-        from latency_lab.tests.test_banking_tools import SessionTokenTest
-        signer = SessionTokenTest()
+        import base64
+        import hmac
+        import time
+        import uuid
+
+        def encode(data):
+            return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+        bootstrap = dict(aud="odion-rvc-tools", exp=time.time() + 120, nonce=str(uuid.uuid4()))
         room = self.ctx.room
         room.name = "rvc-livekit-test"
         self.profile.identity = "voice_assistant_user_test"
         meta = dict(end_user_id="sdk_caller", business_id=WEMA_BUSINESS, config_agent_id=saved.SAW,
                     wema_context={"customer_id": "Rtest"})
         self.profile.metadata = json.dumps(meta)
-        claims = {**signer.claims(), **meta, "voice_auth_owner": meta["end_user_id"],
+        claims = {**bootstrap, **meta, "voice_auth_owner": meta["end_user_id"],
                   "room_name": room.name, "participant_identity": self.profile.identity, **changes}
-        self.ctx.job = Obj(metadata=json.dumps({"session_token": signer.token(claims)}))
+        key = hmac.digest(b"test-service-token", b"odion-rvc-session-v1", "sha256")
+        body = encode(json.dumps(claims).encode())
+        signature = encode(hmac.digest(key, body.encode(), "sha256"))
+        self.ctx.job = Obj(metadata=json.dumps({"session_token": body + "." + signature}))
         with patch.dict(os.environ, AGENT_CONFIG_SERVICE_TOKEN="test-service-token"):
             saved.bind_dispatch(self.bridge)
 

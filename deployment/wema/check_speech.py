@@ -59,6 +59,34 @@ class RealOverlay(unittest.IsolatedAsyncioTestCase):
         wema_speech.configure(DATA, "en", self.stt, other)
         self.assertFalse(hasattr(other, "_wema_profile"))
 
+    async def test_split_airtime_and_activity(self):
+        stream = object.__new__(wema_batch.EnglishStream)
+        stream._odion_stt = self.stt
+        stream._utt_pcm = bytearray()
+        stream._raw_transcript = ""
+        stream._speaking = False
+        stream._vad_speech_active = False
+        stream._number_flush_task = None
+        stream._emit_transcript = Mock()
+        stream._hold_checkin()
+        self.assertGreater(DATA["_wema_activity"]["hold_until"], 0)
+        stream._process_done("Yeah, I want to buy.")
+        stream._emit_transcript.assert_not_called()
+        stream._process_done("Yeah, time.")
+        stream._emit_transcript.assert_called_once()
+        self.assertEqual(stream._emit_transcript.call_args.args[0], "Yeah, I want to buy airtime.")
+        stream._process_done("I want to buy time for my line.")
+        self.assertIn("buy airtime", stream._emit_transcript.call_args.args[0])
+        for text in ("What time is it?", "I need more time.", "I want to buy time to think.", "Time."):
+            self.assertEqual(wema_batch.purchase_text(text), text)
+        stream._process_done("I want to buy.")
+        stream._process_done("data")
+        self.assertIn("buy data", stream._emit_transcript.call_args.args[0])
+        stream._process_done("I want to buy.")
+        stream._purchase_timer.cancel()
+        stream._flush_purchase()
+        self.assertEqual(stream._emit_transcript.call_args.args[0], "I want to buy.")
+
     async def test_digits(self):
         self.assertEqual(wema_batch.normalize("12345"), "12345")
         stream = object.__new__(wema_batch.EnglishStream)

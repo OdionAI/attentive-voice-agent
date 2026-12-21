@@ -542,3 +542,7 @@ and result directly. See [Wema overlay](deployment/wema/README.md).
 
 The Wema transfer confirmation reads the verified preview directly, including
 the amount and the last four digits of each account.
+
+Wema's English session holds check-ins while speech recognition is active and
+uses recent caller details for transfer follow-ups. Wema media diagnostics
+report packet movement and mute state without recording audio.

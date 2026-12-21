@@ -36,7 +36,9 @@ For the Wema development demo only, select `dev_transaction_demo=true` in the ma
 workflow, or deploy with `--transaction-demo on` (`--airtime-demo` remains an alias).
 The release validates that the approved Wema sandbox executor is enabled. After
 a matching device proof for a prepared operation, airtime, data and transfers
-complete locally with their corresponding success sentence. No financial write
+complete locally. The worker speaks the confirmation and asks “Is there
+anything else you’d like me to do for you?” in one utterance. Pending and
+unknown results keep their original outcome message. No financial write
 is submitted in this mode, and previous bank journals are preserved. Cancelled,
 expired or unmatched approval cannot complete a demo operation. The bank currently
 exposes Airtime and Transfer ceremonies; the data demo explicitly reuses Airtime.

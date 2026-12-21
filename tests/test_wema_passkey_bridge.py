@@ -178,7 +178,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 'correlationId': ceremony['correlationId'], 'proof': {'id': 'device-credential'}}).encode())
             self.bridge.on_data(packet)
             await asyncio.gather(*self.bridge.tasks)
-        self.assertEqual(self.spoken[-1], 'Your airtime has been bought successfully.')
+        self.assertEqual(self.spoken[-1], "Your airtime has been bought successfully. "
+                                          "Is there anything else you'd like me to do for you?")
         self.assertTrue(outcomes[0]['reply']['data']['demo'])
         self.assertFalse(outcomes[0]['reply']['data']['bank_submission'])
         self.assertEqual(sum(path.endswith('wema_execute_prepared') for path, body in self.posts), 0)
@@ -186,6 +187,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_demo_is_off_by_default_and_does_not_mask_cancel_or_rejection(self):
         for enabled, workflow, status, bank_status in [
                 ('0','airtime','verified','unknown'), ('0','transfer','verified','unknown'),
+                ('1','transfer','verified','pending'), ('1','data','verified','unknown'),
                 ('1','airtime','cancelled','unknown'), ('1','airtime','rejected','failed')]:
             self.bridge.approved_workflow = workflow
             with patch.dict('os.environ', {'WEMA_DEV_AIRTIME_DEMO': enabled}):
@@ -217,7 +219,9 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                     'authenticationId': ceremony['authenticationId'], 'correlationId': ceremony['correlationId'],
                     'proof': {'id': 'device-credential'}}).encode())
                 self.assertTrue(self.packets[-1][0]['accepted'])
-                self.assertIn('successfully', self.spoken[-1])
+                confirmation = ("Your data has been bought successfully." if workflow == "data"
+                                else "Your transfer has been completed successfully.")
+                self.assertEqual(self.spoken[-1], confirmation + " Is there anything else you'd like me to do for you?")
 
     async def test_native_context_updates_phone_and_preloads_one_customer_snapshot(self):
         updates = []

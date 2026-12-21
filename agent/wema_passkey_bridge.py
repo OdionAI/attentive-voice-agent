@@ -5,11 +5,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import inspect
 from typing import Any
 
 import httpx
+from livekit.agents import StopResponse
+from agent.wema_transfer import SAW, WEMA, ASK_AMOUNT, ASK_BANK, bank_key, caller_turns, missing_detail
 from latency_lab.passkey import PasskeyFlow, TOPIC
 from agent.wema_caller_context import hydrate, native_profile, account_snapshot, instructions as profile_instructions
 
@@ -45,7 +48,22 @@ def inactivity_timeouts(userdata: dict, idle: float, close: float) -> tuple[floa
 def conversation_instructions(instructions: str, userdata: dict) -> str:
     if not is_wema(userdata):
         return instructions
+    # The configured preview example contained a real-looking transfer amount.
+    instructions = re.sub(r"(?im)^[ \t]*- Transfer:.*?I can transfer.*$",
+                          "- Transfer: read back only the verified preview, then ask for confirmation.", instructions)
+    instructions = instructions.replace(
+        "For a transfer, resolve the destination bank with wema_list_transfer_banks.",
+        "For Wema or ALAT use Wema Bank directly. Only search the directory for a named, unclear bank.")
     return instructions + """
+
+WEMA TRANSFERS:
+Ask for the destination bank, recipient account and exact amount in naira.
+Never infer the amount from a balance, example, account digits or earlier purchase.
+If any detail is missing, ask for it and END the turn. Do not call a tool yet.
+An unclear currency requires a fresh amount in naira. Never convert currencies.
+Use Wema Bank directly for Wema or ALAT. Do not retry a failed bank lookup.
+Prepare only when all details are known. Never propose an unprepared amount.
+Airtime and data defaults do not apply to transfers.
 
 WEMA ACTION FEEDBACK:
 The application speaks the initial working acknowledgement, delayed progress,
@@ -70,6 +88,11 @@ class WemaPasskeyBridge:
         self.active_tools = 0
         self.active_posts = 0
         self.approved_workflow: str | None = None
+        self.history_start = 0
+        self.transfer_preview_end = None
+        self.amount_question_turn = None
+        self.directory_failed = False
+        self.directory_lock = asyncio.Lock()
         self.preload_enabled = False
         self.context_task: asyncio.Task | None = None
         self.progress: asyncio.Task | None = None
@@ -229,6 +252,52 @@ class WemaPasskeyBridge:
                 await self.say(text)
         self.progress = asyncio.create_task(delayed())
 
+    async def directory(self, args: dict) -> dict:
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return {"status": "needs_input", "message": ASK_BANK + " Wait for the caller. Do not retry."}
+        # Same scoped mapping as wema_tools/static_bank.py. The connector
+        # still owns recipient, ownership and balance verification.
+        if (str(self.userdata.get("agent_config_id", "")).replace("-", "") == SAW
+                and bank_key(query) in WEMA):
+            return {"status": "ok", "data": {"banks": [
+                {"bankName": "Wema Bank", "bankCode": "035", "abbreviation": "WEMA"}]}}
+        async with self.directory_lock:
+            if not self.directory_failed and len(query) <= 100:
+                try:
+                    reply = await asyncio.wait_for(self.post("/v1/tools/wema_list_transfer_banks",
+                                                            {"query": query}, silent=True), timeout=2)
+                    if reply.get("status") == "ok":
+                        return reply
+                except (asyncio.TimeoutError, httpx.HTTPError, ValueError):
+                    logger.warning("[WEMA] bank directory unavailable")
+                self.directory_failed = True
+            return {"status": "failed", "message": "Bank directory unavailable. Do not retry or guess a bank."}
+
+    async def check_transfer(self, args: dict) -> None:
+        turns = caller_turns(self.session, self.history_start)
+        turn = len(self.session.history.items)
+        question = missing_detail(turns, args, asked_amount=self.amount_question_turn is not None
+                                  and turn > self.amount_question_turn)
+        # A changed or ungrounded request must not leave an older transfer executable.
+        self.transfer_preview_end = None
+        self.operations = {k: v for k, v in self.operations.items() if v != "transfer"}
+        if question:
+            if question == ASK_AMOUNT:
+                self.amount_question_turn = turn
+            logger.info("[WEMA] transfer clarification required")
+            await self.queue_prompt(question)
+            raise StopResponse()
+        self.amount_question_turn = None
+
+    async def queue_prompt(self, text: str) -> None:
+        # AgentSession.say schedules immediately. Awaiting the SpeechHandle
+        # inside the current tool step can hold up the very speech it queued.
+        if not self.closed:
+            handle = self.session.say(text, allow_interruptions=False)
+            if inspect.iscoroutine(handle):
+                await handle
+
     async def before(self, name: str, args: dict) -> None:
         if not name.startswith("wema_"):
             return
@@ -262,6 +331,8 @@ class WemaPasskeyBridge:
         if name in {"wema_prepare_airtime_purchase", "wema_prepare_data_purchase", "wema_prepare_transfer"}:
             operation = operation or str(prepared.get("operation_id") or "")
             if operation:
+                if name == "wema_prepare_transfer" and hasattr(self.session, "history"):
+                    self.transfer_preview_end = len(self.session.history.items)
                 self.operations[operation] = {'wema_prepare_airtime_purchase': 'airtime',
                     'wema_prepare_data_purchase': 'data', 'wema_prepare_transfer': 'transfer'}[name]
         operation = operation or str(args.get('operation_id') or '')
@@ -283,6 +354,8 @@ class WemaPasskeyBridge:
             display_name=str(self.userdata.get("wema_customer_name") or "Wema customer"))
         logger.info("[PASSKEY] ceremony start status=%s", result.get("status"))
         if result.get("status") == "ceremony_started":
+            if self.flow.awaiting():
+                await self.queue_prompt("Please check your phone and approve with Face ID.")
             result = {**result, "message": "The app approval sheet is open. Wait silently for the application's outcome message."}
         return result
 
@@ -294,6 +367,9 @@ class WemaPasskeyBridge:
                 and reply.get("status") in {"ok", "success", "completed"}):
             text = DEMO_MESSAGES[self.approved_workflow] + " Is there anything else you'd like me to do for you?"
         self.approved_workflow = None
+        self.history_start = len(getattr(getattr(self.session, "history", None), "items", []))
+        self.amount_question_turn = None
+        self.operations.clear()
         logger.info("[PASSKEY] outcome status=%s", data.get("status"))
         await self.say(text)
 
@@ -329,12 +405,42 @@ def _userdata(ctx: Any) -> dict:
     return data if isinstance(data, dict) else (getattr(getattr(ctx, "session", None), "userdata", None) or {})
 
 
-async def before_tool(ctx: Any, name: str, args: dict) -> None:
-    bridge = _userdata(ctx).get("_wema_passkey_bridge")
-    if bridge is not None:
-        await bridge.before(name, args)
+async def before_tool(ctx: Any, name: str, args: dict) -> dict | None:
+    data = _userdata(ctx)
+    bridge = data.get("_wema_passkey_bridge")
+    if bridge is None:
+        if is_wema(data) and name in {"wema_prepare_transfer", "wema_execute_prepared"}:
+            return {"status": "blocked", "message": "Device approval is unavailable."}
+        return None
+    if is_wema(data) and bridge.flow.awaiting() and (name.startswith("wema_prepare_") or name == "wema_execute_prepared"):
+        raise StopResponse()
+    if name == "wema_list_transfer_banks":
+        return await bridge.directory(args)
+    if name == "wema_prepare_transfer":
+        await bridge.check_transfer(args)
+    if name == "wema_execute_prepared" and is_wema(data):
+        workflow = bridge.operations.get(str(args.get("operation_id") or ""))
+        if not workflow:
+            return {"status": "blocked", "message": "Please prepare the current request again."}
+        if workflow == "transfer":
+            start = bridge.transfer_preview_end
+            replies = caller_turns(bridge.session, start) if start is not None else []
+            if not replies or not re.fullmatch(
+                    r"(?:(?:yes|yeah|okay|ok|please|confirm|go ahead|proceed|do it|send it|that's correct|i confirm)[ ,.!]*)+",
+                    replies[-1]):
+                return {"status": "blocked", "message": "No clear confirmation. Check for corrections. "
+                        "Ask for confirmation of the verified details and wait for the caller."}
+    await bridge.before(name, args)
+    return None
 
 
 async def after_tool(ctx: Any, name: str, result: Any, args: dict) -> Any:
     bridge = _userdata(ctx).get("_wema_passkey_bridge")
-    return await bridge.result(name, result, args) if bridge is not None else result
+    if bridge is None:
+        return result
+    reply = await bridge.result(name, result, args)
+    if name == "wema_execute_prepared" and isinstance(reply, dict) and reply.get("status") == "ceremony_started":
+        # LiveKit treats None as reply_required=False. Avoid an empty Gemini
+        # continuation blocking both the device instruction and its outcome.
+        return None
+    return reply

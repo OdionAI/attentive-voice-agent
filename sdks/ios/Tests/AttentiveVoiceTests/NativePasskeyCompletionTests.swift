@@ -17,6 +17,7 @@ struct NativePasskeyCompletionTests {
         try await wait { messages.count == 1 }
         coordinator.receive(.message(try JSONEncoder().encode(ceremony(register: register))))
         try await wait { messages.count == 2 }
+        #expect(device.audioEvents == ["present", "dismiss"])
         #expect(device.anchor == nil)
         #expect(device.window.isHidden)
         let message = try #require(messages.last)
@@ -47,6 +48,7 @@ struct NativePasskeyCompletionTests {
         try await wait { messages.count == 1 }
         coordinator.receive(.message(try JSONEncoder().encode(ceremony(register: false))))
         try await wait { messages.count == 2 }
+        #expect(device.audioEvents == ["present", "dismiss"])
         #expect(messages.last?["type"] == .string("fido2_cancelled"))
         #expect(!messages.contains { $0["type"] == .string("fido2_proof") })
         coordinator.suspend()
@@ -79,7 +81,11 @@ struct NativePasskeyCompletionTests {
     var anchor: UIWindow?
     var returnedProof: PasskeyProof?
     var cancelBeforeCompletion = false
-    private lazy var native = NativePasskeyAuthorizer { [weak self] in self?.anchor }
+    var audioEvents: [String] = []
+    private lazy var native = NativePasskeyAuthorizer(beginAudioCheck: { [weak self] in
+        self?.audioEvents.append("present")
+        return { [weak self] in self?.audioEvents.append("dismiss") }
+    }) { [weak self] in self?.anchor }
 
     func authorize(_ request: PasskeyRequest) async throws -> PasskeyProof {
         anchor = window

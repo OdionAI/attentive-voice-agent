@@ -188,3 +188,22 @@ and customer app.
 For the public SDK 0.1.4 setup, code settings and provisioned simulated-bank demo,
 see https://docs.odion.ai/ios/#native-passkey-confirmation. The demo requires its
 own approved app association and a compatible worker; it is not an SDK mock.
+
+## Call audio
+
+On iOS the SDK samples the existing route before native authorization and
+checks the automatic RTC session after dismissal, including cancellation.
+Checks are bounded and run independently of proof delivery. They require
+an active foreground call and enabled input. The SDK respects manual session
+ownership, interruption resume permission and external audio routes.
+It does not change the user's volume or unmute a microphone.
+
+Validate a rebuilt app on hardware with two consecutive demo approvals.
+After each one verify the output route, audible reply, fresh upstream packets
+and recognition of a new phrase. Repeat with a headset, then cancel a prompt,
+mute and end the call. Confirm no speaker takeover or late microphone restart.
+
+The continuous call watchdog pauses while native authorization and its
+post-dismissal checks run. Outside that window, also test a long call without
+approvals, quiet pauses, switching to a headset and returning from another
+audio interruption. Check that the next phrase is recognized after each.

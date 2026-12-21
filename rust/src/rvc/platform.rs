@@ -122,6 +122,8 @@ pub(crate) fn resolve_call(
     context: AgentContext,
     room: &str,
 ) -> Result<PreparedCall, String> {
+    let mut context = context;
+    super::access_cases::install(services.scope(), &mut context)?;
     validate_capabilities(&context)?;
     let caller = services.scope().caller().to_string();
     let claims = services.scope().claims();

@@ -552,8 +552,19 @@ For iOS native approval audio recovery and physical-device checks, see
 The [iOS SDK](sdks/ios/README.md#in-call-audio-watchdog) also monitors local
 audio throughout foreground calls independently of passkey configuration.
 
+### Access Bank Teni case test candidate
+
+The [isolated case adapter](deployment/access_cases/README.md) is opt-in for the dedicated Access Bank SIP worker. It does not enable cases for other workers or change the dashboard active agent.
+The case test path buffers model speech and masks long digit sequences before synthesis. Use fictional data only.
+
 SAW's dedicated Wema demo can prepare a transfer by a saved recipient's
 name or nickname. See [saved transfers](deployment/wema/README.md#saved-transfers).
 Other-bank saved recipients use an independently verified, demo-only preview.
 RVC calls verify the signed dashboard dispatch before using saved recipients.
 SAW routes saved-recipient amount corrections through a verified preview before confirmation.
+
+On the dedicated Teni trial worker, ACCESS_PVAD_TOKEN opts the approved test
+lines into loopback speaker gating during playback. Collect four seconds of
+voiced caller audio in memory per call. Suppress interruptions until ready or
+when matching is unavailable. Ordinary listening remains enabled. Prioritize
+complaints and require explicit requests for human handoff.

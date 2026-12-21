@@ -395,6 +395,8 @@ struct Coordinator {
     prepared: Option<Vec<Vec<i16>>>,
     idle_close_at: Option<tokio::time::Instant>,
     call_ending: bool,
+    pvad: Option<super::access_pvad::Gate>,
+    enrollment: Option<(u64, Vec<i16>)>,
     noise_filter: super::input_noise::InputNoiseFilter,
     final_response: Option<JoinHandle<()>>,
     services: Option<super::platform::Services>,
@@ -579,7 +581,13 @@ pub fn start_with_services(
             });
             super::passkey_demo::Demo::new(&c.passkey_demo, deliver).ok()
         });
+    let pvad = super::access_pvad::Gate::new(&c.agent_context);
+    if pvad.is_some() {
+        trace.emit("access_pvad_ready", 0, 0, json!({}));
+    }
     let mut s = Coordinator {
+        pvad,
+        enrollment: None,
         c,
         p,
         playout,
@@ -1569,6 +1577,18 @@ impl Coordinator {
         if let Some(bank) = &self.banking {
             bank.ingest_pcm(&pcm);
         }
+        let pcm = if let Some(gate) = self.pvad.as_mut() {
+            let overlap = matches!(self.state, State::Playing | State::Releasing)
+                .then_some(self.next_attempt);
+            let Some(filtered) =
+                gate.filter(pcm, overlap, self.c.speech_rms, &self.trace, self.turn)
+            else {
+                return;
+            };
+            filtered
+        } else {
+            pcm
+        };
         let duration = pcm.len() as f64 / 16.0;
         let level =
             (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / pcm.len() as f64).sqrt();
@@ -1726,6 +1746,10 @@ impl Coordinator {
                     }
                 }
                 self.silence_ms = 0.0;
+                if self.pvad.is_some() {
+                    self.enrollment =
+                        Some((self.turn, self.pcm[..self.pcm.len().min(96000)].to_vec()));
+                }
                 self.transition(State::AwaitingFinal, "user_speech_end");
                 if let Some(bank) = &self.banking {
                     bank.utterance(&self.pcm);
@@ -1883,6 +1907,11 @@ impl Coordinator {
         }
         self.invalidate_background();
         self.idle_checks = 0;
+        if let (Some(gate), Some((n, pcm))) = (self.pvad.as_mut(), self.enrollment.take()) {
+            if n == turn && gate.learn(&pcm) {
+                self.trace.emit("access_pvad_enrolled", turn, 0, json!({}));
+            }
+        }
         self.new_messages.push(text.clone());
         if self.new_messages.len() > 8 {
             self.new_messages.remove(0);
@@ -2386,7 +2415,13 @@ impl Coordinator {
         if let Some(bank) = &self.banking {
             system.push_str(&bank.prompt());
         }
-        if super::transfer::enabled(&self.c.agent_context) {
+        let cases = super::access_cases::enabled(&self.c.agent_context, "case_status");
+        let allow_human = !cases || super::access_cases::asks_for_human(&text);
+        if cases {
+            let now = chrono::Utc::now() + chrono::Duration::hours(1);
+            system.push_str(&format!("\nCurrent Nigeria date and time: {} WAT. Use this directly to interpret today and yesterday. Never ask permission to check the time. Priority: solve a complaint by filing a case, not by suggesting a transfer. Ask for missing details one at a time. Collect what happened, amount, affected account and incident time. Reference and channel are optional. Never ask for a PIN, OTP, CVV or password. Once ready call create_complaint_case immediately. The application confirms before writing and reads back the last four digits. Never make up a number. For follow-up ask for only the last four case digits if missing, then call case_status. Do not ask for confirmation yourself. Report only verified information. Closed does not imply resolved. Do not offer or initiate a human transfer unless explicitly requested.",now.format("%Y-%m-%d %H:%M")));
+        }
+        if allow_human && super::transfer::enabled(&self.c.agent_context) {
             system.push_str(super::transfer::RULES);
         }
         if self.directory.is_some() {
@@ -2483,7 +2518,15 @@ impl Coordinator {
             tools.push(json!({"type":"function","function":{"name":"knowledge_lookup","description":"Search the configured agent's attached business knowledge for the caller's current question.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}}}));
         }
         if actions_offered {
-            tools.extend(super::actions::definitions(&self.c.agent_context));
+            tools.extend(
+                super::actions::definitions(&self.c.agent_context)
+                    .into_iter()
+                    .filter(|tool| {
+                        !cases
+                            || tool["function"]["name"] != "get_current_time"
+                            || super::access_cases::asks_time(&text)
+                    }),
+            );
         }
         let bank_offered = !self.transfer_unknown
             && self.transfer_cleanup.is_none()
@@ -2520,7 +2563,8 @@ impl Coordinator {
                 tools.extend(bank.definitions());
             }
         }
-        let transfer_offered = direct.is_none()
+        let transfer_offered = allow_human
+            && direct.is_none()
             && !followup
             && confirmation.is_none()
             && self.speech_enabled
@@ -3251,8 +3295,14 @@ impl Coordinator {
                 // MoMo PSB: create the support ticket automatically — never ask the
                 // caller for permission. Execute now and speak a message that tells
                 // them the team has been informed; never expose the ticket id/reference.
-                if call.name == "create_ticket"
-                    && business_matches(&self.c.agent_context.business_id, MOMO_PSB_BUSINESS_ID)
+                let clock = call.name == "get_current_time"
+                    && super::access_cases::enabled(&self.c.agent_context, "get_current_time");
+                if clock
+                    || (call.name == "create_ticket"
+                        && business_matches(
+                            &self.c.agent_context.business_id,
+                            MOMO_PSB_BUSINESS_ID,
+                        ))
                 {
                     let Some(services) = self.services.clone() else {
                         self.fail("action services unavailable".into()).await;
@@ -3265,7 +3315,7 @@ impl Coordinator {
                     let op_call = call.clone();
                     let task = tokio::spawn(async move {
                         let mut result = super::actions::execute(&services, &context, permit).await;
-                        if result.status == "success" {
+                        if !clock && result.status == "success" {
                             result.message = "I've informed the team about this and they will reach out to you to resolve it.".into();
                             result.data = json!({});
                             result.extra.clear();
@@ -4313,7 +4363,8 @@ async fn generate(g: Generation) -> Result<(), String> {
     // Denoise synthesized speech for MoMo PSB only: the TTS model re-adds a
     // faint broadband hiss on every synthesis, independent of the clone
     // reference, so we clean the output PCM before playout.
-    let denoise_output = business_matches(&p.config.agent_context.business_id, MOMO_PSB_BUSINESS_ID);
+    let denoise_output =
+        business_matches(&p.config.agent_context.business_id, MOMO_PSB_BUSINESS_ID);
     let token_events = events.clone();
     let g_events = events.clone();
     let producer = async move {
@@ -4339,7 +4390,9 @@ async fn generate(g: Generation) -> Result<(), String> {
                 .await
         }
     };
+    let private = super::access_cases::enabled(&p.config.agent_context, "case_status");
     let tokenizer = async move {
+        let mut buffered = String::new();
         let mut tokenizer = PhraseTokenizer::default();
         let mut bank_calls = Vec::new();
         let mut request_context = None;
@@ -4355,6 +4408,7 @@ async fn generate(g: Generation) -> Result<(), String> {
                         .await
                         .map_err(|_| "session closed")?;
                 }
+                LlmEvent::Text(text) if private => buffered.push_str(&text),
                 LlmEvent::Text(text) => {
                     token_events
                         .send(Internal::Token {
@@ -4405,6 +4459,19 @@ async fn generate(g: Generation) -> Result<(), String> {
                         std::future::pending::<()>().await;
                     }
                 }
+            }
+        }
+        if !buffered.is_empty() {
+            let text = super::access_cases::safe_speech(&buffered);
+            token_events
+                .send(Internal::Token {
+                    attempt: id,
+                    text: text.clone(),
+                })
+                .await
+                .map_err(|_| "session closed")?;
+            if speech && !is_prepared {
+                phrases.send(text).await.map_err(|_| "TTS closed")?;
             }
         }
         if speech && !is_direct && !is_prepared {

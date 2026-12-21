@@ -1,0 +1,24 @@
+# Access Bank Teni case testing
+
+This candidate is off by default. It is exclusively for the named Access Bank inbound worker and approved synthetic testers. It does not change database activation, dashboard, outbound calling or the shared queue. Never put the archive, identities, secrets, prompt export or case database in Git.
+
+The worker binds seven tools to the verified SIP participant on the dedicated trunk and room prefix, with both agent and business pinned. The caller cannot be supplied by the model. The local adapter accepts a dedicated bearer over loopback on port 18205. It binds new cases to this tenant and caller using a persistent private SQLite index. Resolve a four-digit suffix only inside that index. Never fall back to a global padded number. Require exactly one match and recheck the AICC case number, caller and configured owner before every operation. Never expose internal notes. Historical records are excluded. SIP caller ID is not banking authentication. Keep this restricted to synthetic test lines.
+
+## Test and rollback
+
+1. Run Python tests, Rust CI and an isolated AICC sandbox lifecycle before any promotion. Require a dedicated test owner with outbound notifications and callbacks disabled. No production case credentials or real customer data. Verify failure on wrong caller, wrong tenant, duplicate suffix, missing identity, timeout, denied confirmation and closed edits.
+2. Retain the old worker image and configuration. Verify the route snapshot, rooms, jobs, egress and reservations. Switch only the dedicated worker at idle via reviewed releases. Never run two workers with the same registration. Validate the seven tools and original transfer/end-call tools, silence, interruptions, recording and unrelated routes.
+3. At idle restore the prior dedicated image and environment without the opt-in variables, verify registration and baseline dispatch. Stop only the new adapter after draining. Preserve its protected registry and reconcile any inconclusive AICC writes before retrying.
+
+Customer progress can include a fixed acknowledgment of an AICC CaseUpdate on the verified case. Internal messages, staff names, email and SMS remain private. A closure reason requires an explicitly approved mapping.
+
+The dedicated worker optionally uses a private per-call pVAD gate. It gathers four seconds of voiced input from finalized turns and checks only interruptions against the caller sample. Overlapping speech is suppressed until enrollment or when scoring is unavailable. Wait until Teni finishes speaking in that case. Voice similarity is never account authentication. Complaint filing takes precedence, including a built-in Nigeria clock, and a transfer is offered to the model only following an explicit human request. Case writes still require separate consent.
+
+For the r4 trial, retain the same phone and owner checks. Read live case
+status, state, modification/closure dates, matching history, approved comments
+and closure reasons. Closed alone does not establish resolution. Contradictions
+block edits. Never speak raw staff notes, identifiers, internal SLA deadlines
+or transaction details. Roll back the adapter to the previous immutable
+release with the same private registry while idle.
+
+On case creation and correction, resolve today and yesterday against Nigeria time before writing the incident description. Ask for missing or ambiguous times. Roll back to b5d9305 with the registry unchanged at idle.

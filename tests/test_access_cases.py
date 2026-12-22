@@ -12,8 +12,9 @@ class Mock:
     def call(self, path, body=None):
         self.calls.append(path)
         if path == "case":
+            self.submitted = body["caseInfo"].copy()
             self.info = dict(
-                body["caseInfo"], id="X1", caseNo="000000000000042", status="Open"
+                body["caseInfo"], ownerId="auto_team", id="X1", caseNo="000000000000042", status="Open"
             )
             return {"caseId": "X1"}
         if path == "case/X1":
@@ -72,6 +73,17 @@ class TestCases(unittest.TestCase):
         self.assertIn("0, 0, 4, 2", x["message"])
         self.assertTrue(self.fake.info["contactPhone"].startswith("000"))
         return x
+
+    def test_auto_assignment_survives_restart(self):
+        self.create()
+        self.assertIs(self.fake.submitted["isAutoAssigned"], True)
+        self.assertFalse({"ownerId","ownerType"} & self.fake.submitted.keys())
+        self.service = m.Cases(self.db,self.cfg,lambda _:self.fake)
+        self.assertEqual(self.action("case_status")["status"], "success")
+        self.fake.info["ownerId"] = self.cfg["owner"]
+        self.assertNotEqual(self.action("case_status")["status"], "success")
+        self.db.execute("DELETE FROM assigned_owners")
+        self.assertEqual(self.action("case_status")["status"], "success")
 
     def test_spoken_type(self):
         self.cfg["types"]["failed_transfer"] = "transfer"
@@ -295,6 +307,8 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(invoke()["status"], "success")
         self.assertEqual(self.t.fake.calls.count("case"), 1)
         self.assertEqual(self.t.fake.info["origin"], "webchat")
+        self.assertIs(self.t.fake.submitted["isAutoAssigned"], True)
+        self.assertFalse({"ownerId","ownerType"} & self.t.fake.submitted.keys())
         req["name"] = "close_complaint_case"
         self.assertEqual(invoke()["status"], "denied")
         self.assertEqual(self.t.action("case_status")["status"], "unavailable")

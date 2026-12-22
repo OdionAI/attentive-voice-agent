@@ -252,6 +252,7 @@ class Cases:
         CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, party TEXT, number TEXT, suffix TEXT);
         CREATE INDEX IF NOT EXISTS by_caller ON cases(party,suffix);
         CREATE TABLE IF NOT EXISTS direct_contacts (id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS assigned_owners (id TEXT PRIMARY KEY, owner TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS writes (request TEXT PRIMARY KEY, party TEXT, response TEXT);
         """
         )
@@ -363,14 +364,21 @@ class Cases:
                 )
         return response
 
-    def fetch(self, client, cid, phone):
+    def fetch(self, client, cid, phone, *, created=None):
         require(re.fullmatch("[a-zA-Z0-9_-]{1,100}", cid))
         payload = client.call("case/" + cid)
         info = payload["caseInfo"]
+        if created is not None:
+            require(all(info.get(k) == created[k] for k in ("description", "origin", "type")))
+            owner = info.get("ownerId")
+            require(isinstance(owner, str) and re.fullmatch("[a-zA-Z0-9_-]{1,100}", owner))
+        else:
+            binding = self.db.execute("SELECT owner FROM assigned_owners WHERE id=?", (cid,)).fetchone()
+            owner = binding[0] if binding else self.cfg["owner"]
         require(
             info.get("id") == cid
             and (
-                info.get("ownerId") == self.cfg["owner"]
+                info.get("ownerId") == owner
                 or (
                     info.get("state") == "Completed"
                     and info.get("status") == "Completed"
@@ -397,9 +405,7 @@ class Cases:
             origin=origin,
             priority="High" if kind == "fraud" else "Low",
             creatorId=self.cfg["creator"],
-            isAutoAssigned=False,
-            ownerType="user",
-            ownerId=self.cfg["owner"],
+            isAutoAssigned=True,
             contactPhone=phone,
         )
         direct = self.cfg.get("contact_mode") == "verified_or_confirmed"
@@ -407,9 +413,10 @@ class Cases:
             info.update(contactNumber=phone, dueDate=(
                 datetime.now(WAT) + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"))
         cid = client.call("case", {"caseInfo": info})["caseId"]
-        verified, _ = self.fetch(client, cid, phone)
+        verified, _ = self.fetch(client, cid, phone, created=info)
         num = verified["caseNo"]
         with self.db:
+            self.db.execute("INSERT INTO assigned_owners VALUES(?,?)", (cid, verified["ownerId"]))
             if direct:
                 self.db.execute("INSERT INTO direct_contacts VALUES(?)", (cid,))
             self.db.execute(

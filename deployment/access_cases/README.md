@@ -35,3 +35,12 @@ are self-reported, never voice identity. Use webchat origin. Keep this sandbox
 synthetic. Test readback and wrong-scope denial before switching. At idle
 restore the previous private launcher and retain all registry tables. Old
 adapters cannot read new E.164 cases. No shared deployment.
+
+### Sterling automatic assignment
+Voice and webchat send isAutoAssigned=true and omit ownerId/ownerType.
+Only accept the newly returned case after validating the caller, creator,
+type, origin, description and case ID. Bind its AICC owner privately to its
+registry ID. Preserve the configured owner for legacy records and caller
+hashes. Never fall back to manual routing on a failed create. Test both
+origins, reassignment rejection, old lookups and closure. Restore the
+previous private e0e5bb6 launcher at idle if needed; keep all tables.

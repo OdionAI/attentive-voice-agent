@@ -46,3 +46,5 @@ origins, reassignment rejection, old lookups and closure. Restore the
 previous private e0e5bb6 launcher at idle if needed; keep all tables.
 
 Teni dev case typing uses teni_types.py alongside adapter.py. Keep the file identical to the dedicated text-chat copy. Explicit denial of authorization takes precedence over a generic failure label. Ambiguous transactions require clarification before a write. Sterling maps unauthorized transactions to Unauthorized Transfer. Loan and validation requests need a description without invented transaction data. Existing records remain unchanged.
+
+Teni dev /chat-status is a read-only chat-token operation. A four-digit suffix requires a matching confirmed write from the same conversation. A private T-prefixed reference permits a new conversation to check status. Treat references as confidential. Only the unique local webchat record is read from Sterling. No global suffix lookup or customer-ID trust. Voice permissions remain unchanged.

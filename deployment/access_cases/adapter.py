@@ -221,6 +221,47 @@ class Cases:
         """
         )
 
+    def tracking(self, cid, num, party):
+        # A portable reference is a capability, never a sequential case number.
+        payload = json.dumps(["teni-chat-read-v1", BUSINESS, AGENT, self.cfg["domain"], cid, num, party])
+        tag = hmac.digest(self.cfg["registry_key"].encode(), payload.encode(), "sha256")
+        return "T" + tag.hex()[:20].upper() + num[-4:]
+
+    def chat_status(self, req):
+        denied = result("Unable to verify this reference.", "unavailable")
+        if (req.get("business") != BUSINESS or req.get("agent") != AGENT
+                or self.cfg.get("contact_mode") != "verified_or_confirmed"
+                or set(req) != {"business", "agent", "reference", "receipts"}):
+            return denied
+        ref, receipts = req["reference"], req["receipts"]
+        if not (isinstance(ref, str) and re.fullmatch(r"(?:T[A-F0-9]{20})?[0-9]{4}", ref)
+                and isinstance(receipts, list) and len(receipts) <= 100
+                and all(isinstance(x,str) and re.fullmatch("[a-f0-9]{64}", x) for x in receipts)):
+            return denied
+        rows = self.db.execute(
+            "SELECT id,number,party FROM cases JOIN direct_contacts USING(id) WHERE suffix=?",
+            (ref[-4:],)).fetchall()
+        if len(ref) == 4:
+            # Only this conversation's confirmed creation turns prove prior access.
+            parties = set()
+            for request in receipts:
+                key = hashlib.sha256(("chat:" + request).encode()).hexdigest()
+                row = self.db.execute("SELECT party FROM writes WHERE request=? AND response IS NOT NULL", (key,)).fetchone()
+                if row:
+                    parties.add(row[0])
+            matches = [row for row in rows if row[2] in parties]
+        else:
+            matches = [row for row in rows if hmac.compare_digest(self.tracking(*row), ref)]
+        if len(matches) != 1:
+            return denied
+        cid, num, party = matches[0]
+        try:
+            info, trace = self.fetch(self.client(self.cfg), cid, None, chat_read=True)
+            require(info["caseNo"] == num and info["origin"] == "webchat")
+            return summary(info, trace, self.cfg, "case_status")
+        except Exception:
+            return result("Unable to confirm the latest status.", "unknown")
+
     def invoke(self, req, *, chat=False):
         if req.get("business") != BUSINESS or req.get("agent") != AGENT:
             return result(UNAVAILABLE, "denied")
@@ -328,7 +369,7 @@ class Cases:
                 )
         return response
 
-    def fetch(self, client, cid, phone, *, created=None):
+    def fetch(self, client, cid, phone, *, created=None, chat_read=False):
         require(re.fullmatch("[a-zA-Z0-9_-]{1,100}", cid))
         payload = client.call("case/" + cid)
         info = payload["caseInfo"]
@@ -355,7 +396,9 @@ class Cases:
             )
             and info.get("creatorId") == self.cfg["creator"]
             and info.get("type") in self.cfg["types"].values()
-            and info.get("contactPhone") == phone
+            and ((not chat_read and info.get("contactPhone") == phone)
+                 or (chat_read and info.get("contactPhone") == info.get("contactNumber")
+                     and re.fullmatch(r"[+]234[789][0-9]{9}", info.get("contactPhone") or "")))
             and re.fullmatch("[0-9]{4,32}", info["caseNo"])
         )
         return info, payload.get("caseTrace") or []
@@ -386,6 +429,10 @@ class Cases:
             self.db.execute(
                 "INSERT INTO cases VALUES(?,?,?,?)", (cid, party, num, num[-4:])
             )
+        if origin == "webchat":
+            return result("Your complaint has been logged. Case number " + num[-4:]
+                          + ". For a new chat, keep this private tracking reference: "
+                          + self.tracking(cid, num, party))
         return result(
             "Your complaint has been logged. Your reference ends in "
             + ", ".join(num[-4:])
@@ -451,9 +498,9 @@ def server(cases, token, port=18205, *, chat_token=None):
             pass
 
         def do_POST(self):
-            chat = self.path == "/chat-create"
+            chat = self.path in ("/chat-create", "/chat-status")
             expected = chat_token if chat else token
-            if self.path not in ("/action", "/chat-create") or not expected or (
+            if self.path not in ("/action", "/chat-create", "/chat-status") or not expected or (
                 chat and (len(expected) != 64 or expected == token)
             ) or not hmac.compare_digest(
                 self.headers.get("Authorization", "").encode(),
@@ -464,7 +511,9 @@ def server(cases, token, port=18205, *, chat_token=None):
             try:
                 n = int(self.headers["Content-Length"])
                 require(0 < n <= 16384)
-                response = cases.invoke(json.loads(self.rfile.read(n)), chat=chat)
+                payload = json.loads(self.rfile.read(n))
+                response = (cases.chat_status(payload) if self.path == "/chat-status"
+                            else cases.invoke(payload, chat=chat))
             except Exception:
                 response = result("The request could not be completed.", "unknown")
             data = json.dumps(response).encode()

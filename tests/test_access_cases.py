@@ -326,6 +326,31 @@ class ContactTests(unittest.TestCase):
             c.close()
             th.join(2)
 
+    def test_chat_read(self):
+        self.enable()
+        req = dict(self.t.req, name="create_complaint_case", args=self.t.args,
+                   request="b"*64, chat_key="f"*64,confirmed=True)
+        ref = self.t.service.invoke(req,chat=True)["message"].split()[-1]
+        self.assertRegex(ref,r"^T[A-F0-9]{20}0042$")
+        payload = dict(business=m.BUSINESS,agent=m.AGENT,reference="0042",receipts=[])
+        def read(**kw):
+            return self.t.service.chat_status(dict(payload,**kw))
+        calls = len(self.t.fake.calls)
+        for changes in [{},dict(receipts=["c"*64]), dict(reference="T"+"0"*20+"0042"),
+                        dict(name="close_complaint_case",reference=ref),dict(agent="wrong",reference=ref)]:
+            self.assertEqual(read(**changes)["status"],"unavailable")
+        self.assertEqual(len(self.t.fake.calls),calls)
+        self.assertIn("open",read(receipts=[req["request"]])["message"])
+        self.t.fake.info["status"]="Pending"
+        self.assertIn("pending",read(reference=ref)["message"])
+        self.t.db.execute("INSERT INTO cases SELECT 'X2',party,'10042',suffix FROM cases")
+        self.t.db.execute("INSERT INTO direct_contacts VALUES('X2')")
+        self.assertEqual(read(receipts=[req["request"]])["status"],"unavailable")
+        self.t.fake.info["origin"]="Voice"
+        self.assertNotEqual(read(reference=ref)["status"],"success")
+        self.assertEqual(self.t.fake.calls.count("case"),1)
+
+
 class Classification(unittest.TestCase):
     def test_inbound(self):
         samples={

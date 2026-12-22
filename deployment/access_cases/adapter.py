@@ -88,46 +88,10 @@ class AICC:
         return data.get("result") or {}
 
 
-def complaint_kind(label, reason):
-    """Map spoken categories to the six archived AICC codes. Never pass through a model ID."""
-    key = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
-    if key in {
-        "unauthorised",
-        "unauthorised_transfer",
-        "unauthorized_transfer",
-        "unauthorized_transaction",
-        "unauthorised_transaction",
-    }:
-        return "unauthorized"
-    if key in {
-        "failed_transfer",
-        "fraud",
-        "unauthorized",
-        "loan_request",
-        "validation_request",
-    }:
-        return key
-    text = label.replace("_", " ") + " " + reason
-    for kind, pattern in (
-        ("unauthorized", r"unauthori[sz]ed|unknown debit|did not authori[sz]e"),
-        ("fraud", r"fraud|scam|account takeover"),
-        ("loan_request", r"loan (application|request|approval|decision)"),
-        (
-            "validation_request",
-            r"(kyc|document|identity|name|address|account) validation",
-        ),
-        (
-            "failed_transfer",
-            r"failed (bank )?transfer|transfer failed|beneficiary (did not|never) receive|transfer failure",
-        ),
-        (
-            "failed_transaction",
-            r"(failed|duplicate[d]?|unsuccessful) (transaction|payment|debit)|transaction failed",
-        ),
-    ):
-        if re.search(pattern, text, re.I):
-            return kind
-    return "failed_transaction" if not label or key == "failed_transaction" else None
+if __package__:
+    from .teni_types import complaint_kind, prompt_for
+else:
+    from teni_types import complaint_kind, prompt_for
 
 
 def phase(info):
@@ -299,7 +263,7 @@ class Cases:
             require(args.keys() <= FIELDS.keys())
             missing = [
                 FIELDS[k]
-                for k in ("reason", "account_number", "amount", "incident_time")
+                for k in (("reason",) if complaint_kind(args.get("complaint_type",""),args.get("reason","")) in ("loan_request","validation_request") else ("reason", "account_number", "amount", "incident_time"))
                 if not args.get(k)
             ]
             if missing:
@@ -319,7 +283,7 @@ class Cases:
                 args.get("complaint_type", ""), args.get("reason", "")
             )
             if kind not in self.cfg["types"]:
-                return result("Please clarify the type of complaint.", "needs_details")
+                return result(prompt_for(args.get("reason", "")), "needs_details")
             args = dict(args, complaint_type=kind)
         if "incident_time" in args:
             timestamp = incident_time(args["incident_time"], datetime.now(WAT))
@@ -397,7 +361,7 @@ class Cases:
         return info, payload.get("caseTrace") or []
 
     def create(self, client, phone, party, args, *, origin="Voice"):
-        kind = args.get("complaint_type", "failed_transaction")
+        kind = args["complaint_type"]
         info = dict(
             title="Access Bank synthetic complaint",
             description=describe(args),

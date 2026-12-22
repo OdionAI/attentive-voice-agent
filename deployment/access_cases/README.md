@@ -44,3 +44,5 @@ registry ID. Preserve the configured owner for legacy records and caller
 hashes. Never fall back to manual routing on a failed create. Test both
 origins, reassignment rejection, old lookups and closure. Restore the
 previous private e0e5bb6 launcher at idle if needed; keep all tables.
+
+Teni dev case typing uses teni_types.py alongside adapter.py. Keep the file identical to the dedicated text-chat copy. Explicit denial of authorization takes precedence over a generic failure label. Ambiguous transactions require clarification before a write. Sterling maps unauthorized transactions to Unauthorized Transfer. Loan and validation requests need a description without invented transaction data. Existing records remain unchanged.

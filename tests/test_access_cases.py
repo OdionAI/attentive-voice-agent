@@ -53,7 +53,7 @@ class TestCases(unittest.TestCase):
             amount="25",
             account_number="fixture",
             incident_time="yesterday at 2pm",
-            reason="test",
+            reason="failed transaction",
         )
         self.ref = dict(case_number="0042")
 
@@ -99,12 +99,12 @@ class TestCases(unittest.TestCase):
             m.complaint_kind("", "The beneficiary did not receive the funds"),
             "failed_transfer",
         )
-        invalid = dict(self.args, complaint_type="unknown")
+        invalid = dict(self.args, complaint_type="unknown", reason="unclear")
         self.assertEqual(
             self.action("create_complaint_case", invalid)["status"], "needs_details"
         )
         self.assertFalse(self.fake.calls)
-        self.args["complaint_type"] = "Failed transfer"
+        self.args.update(complaint_type="Failed transfer",reason="transfer failed")
         self.create()
         self.assertEqual(self.fake.info["type"], "transfer")
 
@@ -325,3 +325,30 @@ class ContactTests(unittest.TestCase):
             self.assertEqual(c.getresponse().status,403)
             c.close()
             th.join(2)
+
+class Classification(unittest.TestCase):
+    def test_inbound(self):
+        samples={
+            "failed_transaction":["I was debited twice at the POS","The ATM did not dispense cash","card payment declined","I made a failed transaction"],
+            "failed_transfer":["Beneficiary has not been credited", "I transferred money but it was not received","My bank transfer failed"],
+            "unauthorized":["I didn't make this transfer", "unauthorised transaction", "I never approved this payment", "money left without my consent", "I don't recognize this debit", "I did not authorize this failed transfer"],
+            "fraud":["Account fraud detected","Someone hacked my account","I was scammed"],
+            "loan_request":["I want to apply for a loan","loan request"],
+            "validation_request":["I need my identity verified, a validation request", "verify my BVN"]
+        }
+        for k,examples in samples.items():
+            for text in examples:
+                self.assertEqual(m.complaint_kind("failed_transaction",text),k,text)
+        for text in ["i would like to log a case, an authorized transaction","I have a debit","I approved this transaction","not fraud","unexplained issue"]:
+            self.assertIsNone(m.complaint_kind("",text),text)
+        self.assertIsNone(m.complaint_kind("failed_transaction","an authorized transaction"))
+
+    def test_no_unknown_write(self):
+        t=TestCases()
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        r=t.action("create_complaint_case",dict(t.args,reason="an authorized transaction"))
+        self.assertEqual(r["status"],"needs_details")
+        self.assertIn("approve",r["message"])
+        self.assertFalse(t.fake.calls)
+        self.assertEqual(t.db.execute("select count(*) from writes").fetchone()[0],0)

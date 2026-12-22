@@ -88,46 +88,10 @@ class AICC:
         return data.get("result") or {}
 
 
-def complaint_kind(label, reason):
-    """Map spoken categories to the six archived AICC codes. Never pass through a model ID."""
-    key = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
-    if key in {
-        "unauthorised",
-        "unauthorised_transfer",
-        "unauthorized_transfer",
-        "unauthorized_transaction",
-        "unauthorised_transaction",
-    }:
-        return "unauthorized"
-    if key in {
-        "failed_transfer",
-        "fraud",
-        "unauthorized",
-        "loan_request",
-        "validation_request",
-    }:
-        return key
-    text = label.replace("_", " ") + " " + reason
-    for kind, pattern in (
-        ("unauthorized", r"unauthori[sz]ed|unknown debit|did not authori[sz]e"),
-        ("fraud", r"fraud|scam|account takeover"),
-        ("loan_request", r"loan (application|request|approval|decision)"),
-        (
-            "validation_request",
-            r"(kyc|document|identity|name|address|account) validation",
-        ),
-        (
-            "failed_transfer",
-            r"failed (bank )?transfer|transfer failed|beneficiary (did not|never) receive|transfer failure",
-        ),
-        (
-            "failed_transaction",
-            r"(failed|duplicate[d]?|unsuccessful) (transaction|payment|debit)|transaction failed",
-        ),
-    ):
-        if re.search(pattern, text, re.I):
-            return kind
-    return "failed_transaction" if not label or key == "failed_transaction" else None
+if __package__:
+    from .teni_types import complaint_kind, prompt_for
+else:
+    from teni_types import complaint_kind, prompt_for
 
 
 def phase(info):
@@ -241,7 +205,7 @@ class Cases:
             cfg["business"] == BUSINESS
             and cfg["agent"] == AGENT
             and cfg["test_only"] is True
-            and cfg["non_dialable_contacts"] is True
+            and (cfg.get("non_dialable_contacts") is True or cfg.get("contact_mode") == "verified_or_confirmed")
             and cfg["owner"]
             and cfg["creator"]
             and len(cfg["registry_key"]) >= 32
@@ -251,23 +215,67 @@ class Cases:
             """
         CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, party TEXT, number TEXT, suffix TEXT);
         CREATE INDEX IF NOT EXISTS by_caller ON cases(party,suffix);
+        CREATE TABLE IF NOT EXISTS direct_contacts (id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS assigned_owners (id TEXT PRIMARY KEY, owner TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS writes (request TEXT PRIMARY KEY, party TEXT, response TEXT);
         """
         )
 
-    def invoke(self, req):
-        if (
-            req.get("business") != BUSINESS
-            or req.get("agent") != AGENT
-            or req.get("caller") not in self.cfg["lines"]
-        ):
+    def tracking(self, cid, num, party):
+        # A portable reference is a capability, never a sequential case number.
+        payload = json.dumps(["teni-chat-read-v1", BUSINESS, AGENT, self.cfg["domain"], cid, num, party])
+        tag = hmac.digest(self.cfg["registry_key"].encode(), payload.encode(), "sha256")
+        return "T" + tag.hex()[:20].upper() + num[-4:]
+
+    def chat_status(self, req):
+        denied = result("Unable to verify this reference.", "unavailable")
+        if (req.get("business") != BUSINESS or req.get("agent") != AGENT
+                or self.cfg.get("contact_mode") != "verified_or_confirmed"
+                or set(req) != {"business", "agent", "reference", "receipts"}):
+            return denied
+        ref, receipts = req["reference"], req["receipts"]
+        if not (isinstance(ref, str) and re.fullmatch(r"(?:T[A-F0-9]{20})?[0-9]{4}", ref)
+                and isinstance(receipts, list) and len(receipts) <= 100
+                and all(isinstance(x,str) and re.fullmatch("[a-f0-9]{64}", x) for x in receipts)):
+            return denied
+        rows = self.db.execute(
+            "SELECT id,number,party FROM cases JOIN direct_contacts USING(id) WHERE suffix=?",
+            (ref[-4:],)).fetchall()
+        if len(ref) == 4:
+            # Only this conversation's confirmed creation turns prove prior access.
+            parties = set()
+            for request in receipts:
+                key = hashlib.sha256(("chat:" + request).encode()).hexdigest()
+                row = self.db.execute("SELECT party FROM writes WHERE request=? AND response IS NOT NULL", (key,)).fetchone()
+                if row:
+                    parties.add(row[0])
+            matches = [row for row in rows if row[2] in parties]
+        else:
+            matches = [row for row in rows if hmac.compare_digest(self.tracking(*row), ref)]
+        if len(matches) != 1:
+            return denied
+        cid, num, party = matches[0]
+        try:
+            info, trace = self.fetch(self.client(self.cfg), cid, None, chat_read=True)
+            require(info["caseNo"] == num and info["origin"] == "webchat")
+            return summary(info, trace, self.cfg, "case_status")
+        except Exception:
+            return result("Unable to confirm the latest status.", "unknown")
+
+    def invoke(self, req, *, chat=False):
+        if req.get("business") != BUSINESS or req.get("agent") != AGENT:
+            return result(UNAVAILABLE, "denied")
+        direct = self.cfg.get("contact_mode") == "verified_or_confirmed"
+        if chat:
+            if not (direct and req.get("name") == "create_complaint_case"
+                    and req.get("confirmed") is True
+                    and re.fullmatch("[0-9a-f]{64}", req.get("chat_key", ""))):
+                return result(UNAVAILABLE, "denied")
+        elif req.get("caller") not in self.cfg["lines"]:
             return result(UNAVAILABLE, "denied")
         phone = req["caller"]
-        require(
-            phone == "fixture-A"
-            or phone == "fixture-B"
-            or re.fullmatch(r"\+234[789][0-9]{9}", phone)
-        )
+        require((not direct and phone in ("fixture-A", "fixture-B"))
+                or re.fullmatch(r"\+234[789][0-9]{9}", phone))
         name, args = req["name"], req["args"]
         if name == "get_current_time" and args == {}:
             now = datetime.now(timezone(timedelta(hours=1)))
@@ -282,16 +290,21 @@ class Cases:
             )
         )
         identity = [BUSINESS, AGENT, self.cfg["domain"], self.cfg["owner"], phone]
+        if chat:
+            identity.extend(["webchat", req["chat_key"]])
         party = hmac.digest(
             self.cfg["registry_key"].encode(), json.dumps(identity).encode(), "sha256"
         ).hex()
-        # The test case owner gets only a stable, non-dialable marker.
-        phone = "000" + str(int(party, 16) % 100000000).zfill(8)
+        marker = "000" + str(int(party, 16) % 100000000).zfill(8)
+        if not direct or (name != "create_complaint_case" and not self.db.execute(
+            "SELECT 1 FROM cases JOIN direct_contacts USING(id) WHERE party=? AND suffix=?",
+            (party, args.get("case_number"))).fetchone()):
+            phone = marker
         if name == "create_complaint_case":
             require(args.keys() <= FIELDS.keys())
             missing = [
                 FIELDS[k]
-                for k in ("reason", "account_number", "amount", "incident_time")
+                for k in (("reason",) if complaint_kind(args.get("complaint_type",""),args.get("reason","")) in ("loan_request","validation_request") else ("reason", "account_number", "amount", "incident_time"))
                 if not args.get(k)
             ]
             if missing:
@@ -311,7 +324,7 @@ class Cases:
                 args.get("complaint_type", ""), args.get("reason", "")
             )
             if kind not in self.cfg["types"]:
-                return result("Please clarify the type of complaint.", "needs_details")
+                return result(prompt_for(args.get("reason", "")), "needs_details")
             args = dict(args, complaint_type=kind)
         if "incident_time" in args:
             timestamp = incident_time(args["incident_time"], datetime.now(WAT))
@@ -322,6 +335,8 @@ class Cases:
         if name in WRITES:
             key = req["request"]
             require(re.fullmatch("[0-9a-f]{64}", key))
+            if chat:
+                key = hashlib.sha256(("chat:" + key).encode()).hexdigest()
             with self.db:
                 if not self.db.execute(
                     "INSERT OR IGNORE INTO writes VALUES(?,?,NULL)", (key, party)
@@ -338,7 +353,7 @@ class Cases:
                     )
         try:
             if name == "create_complaint_case":
-                response = self.create(client, phone, party, args)
+                response = self.create(client, phone, party, args, origin="webchat" if chat else "Voice")
             else:
                 response = self.existing(client, phone, party, name, args)
         except Exception:
@@ -354,14 +369,21 @@ class Cases:
                 )
         return response
 
-    def fetch(self, client, cid, phone):
+    def fetch(self, client, cid, phone, *, created=None, chat_read=False):
         require(re.fullmatch("[a-zA-Z0-9_-]{1,100}", cid))
         payload = client.call("case/" + cid)
         info = payload["caseInfo"]
+        if created is not None:
+            require(all(info.get(k) == created[k] for k in ("description", "origin", "type")))
+            owner = info.get("ownerId")
+            require(isinstance(owner, str) and re.fullmatch("[a-zA-Z0-9_-]{1,100}", owner))
+        else:
+            binding = self.db.execute("SELECT owner FROM assigned_owners WHERE id=?", (cid,)).fetchone()
+            owner = binding[0] if binding else self.cfg["owner"]
         require(
             info.get("id") == cid
             and (
-                info.get("ownerId") == self.cfg["owner"]
+                info.get("ownerId") == owner
                 or (
                     info.get("state") == "Completed"
                     and info.get("status") == "Completed"
@@ -374,32 +396,43 @@ class Cases:
             )
             and info.get("creatorId") == self.cfg["creator"]
             and info.get("type") in self.cfg["types"].values()
-            and info.get("contactPhone") == phone
+            and ((not chat_read and info.get("contactPhone") == phone)
+                 or (chat_read and info.get("contactPhone") == info.get("contactNumber")
+                     and re.fullmatch(r"[+]234[789][0-9]{9}", info.get("contactPhone") or "")))
             and re.fullmatch("[0-9]{4,32}", info["caseNo"])
         )
         return info, payload.get("caseTrace") or []
 
-    def create(self, client, phone, party, args):
-        kind = args.get("complaint_type", "failed_transaction")
+    def create(self, client, phone, party, args, *, origin="Voice"):
+        kind = args["complaint_type"]
         info = dict(
             title="Access Bank synthetic complaint",
             description=describe(args),
             type=self.cfg["types"][kind],
-            origin="Voice",
+            origin=origin,
             priority="High" if kind == "fraud" else "Low",
             creatorId=self.cfg["creator"],
-            isAutoAssigned=False,
-            ownerType="user",
-            ownerId=self.cfg["owner"],
+            isAutoAssigned=True,
             contactPhone=phone,
         )
+        direct = self.cfg.get("contact_mode") == "verified_or_confirmed"
+        if direct:
+            info.update(contactNumber=phone, dueDate=(
+                datetime.now(WAT) + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"))
         cid = client.call("case", {"caseInfo": info})["caseId"]
-        verified, _ = self.fetch(client, cid, phone)
+        verified, _ = self.fetch(client, cid, phone, created=info)
         num = verified["caseNo"]
         with self.db:
+            self.db.execute("INSERT INTO assigned_owners VALUES(?,?)", (cid, verified["ownerId"]))
+            if direct:
+                self.db.execute("INSERT INTO direct_contacts VALUES(?)", (cid,))
             self.db.execute(
                 "INSERT INTO cases VALUES(?,?,?,?)", (cid, party, num, num[-4:])
             )
+        if origin == "webchat":
+            return result("Your complaint has been logged. Case number " + num[-4:]
+                          + ". For a new chat, keep this private tracking reference: "
+                          + self.tracking(cid, num, party))
         return result(
             "Your complaint has been logged. Your reference ends in "
             + ", ".join(num[-4:])
@@ -457,7 +490,7 @@ class Cases:
         return result("I have corrected your existing complaint.")
 
 
-def server(cases, token, port=18205):
+def server(cases, token, port=18205, *, chat_token=None):
     require(len(token) >= 32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -465,16 +498,22 @@ def server(cases, token, port=18205):
             pass
 
         def do_POST(self):
-            if self.path != "/action" or not hmac.compare_digest(
+            chat = self.path in ("/chat-create", "/chat-status")
+            expected = chat_token if chat else token
+            if self.path not in ("/action", "/chat-create", "/chat-status") or not expected or (
+                chat and (len(expected) != 64 or expected == token)
+            ) or not hmac.compare_digest(
                 self.headers.get("Authorization", "").encode(),
-                ("Bearer " + token).encode(),
+                ("Bearer " + expected).encode(),
             ):
                 self.send_error(403)
                 return
             try:
                 n = int(self.headers["Content-Length"])
                 require(0 < n <= 16384)
-                response = cases.invoke(json.loads(self.rfile.read(n)))
+                payload = json.loads(self.rfile.read(n))
+                response = (cases.chat_status(payload) if self.path == "/chat-status"
+                            else cases.invoke(payload, chat=chat))
             except Exception:
                 response = result("The request could not be completed.", "unknown")
             data = json.dumps(response).encode()

@@ -22,3 +22,29 @@ or transaction details. Roll back the adapter to the previous immutable
 release with the same private registry while idle.
 
 On case creation and correction, resolve today and yesterday against Nigeria time before writing the incident description. Ask for missing or ambiguous times. Roll back to b5d9305 with the registry unchanged at idle.
+
+## December 22 scoped test
+In the private connector, opt in with contact_mode=verified_or_confirmed.
+Only use verified SIP metadata for the two approved phone callers. New records
+store E.164 in both contact fields and WAT dueDate five minutes from submission.
+A separate registry table marks these records. Earlier records use the exact
+original non-dialable marker. Never rewrite those cases or export caller data.
+A distinct 64-character credential permits only /chat-create on loopback for
+the dedicated trial after explicit confirmation of a callback. Chat contacts
+are self-reported, never voice identity. Use webchat origin. Keep this sandbox
+synthetic. Test readback and wrong-scope denial before switching. At idle
+restore the previous private launcher and retain all registry tables. Old
+adapters cannot read new E.164 cases. No shared deployment.
+
+### Sterling automatic assignment
+Voice and webchat send isAutoAssigned=true and omit ownerId/ownerType.
+Only accept the newly returned case after validating the caller, creator,
+type, origin, description and case ID. Bind its AICC owner privately to its
+registry ID. Preserve the configured owner for legacy records and caller
+hashes. Never fall back to manual routing on a failed create. Test both
+origins, reassignment rejection, old lookups and closure. Restore the
+previous private e0e5bb6 launcher at idle if needed; keep all tables.
+
+Teni dev case typing uses teni_types.py alongside adapter.py. Keep the file identical to the dedicated text-chat copy. Explicit denial of authorization takes precedence over a generic failure label. Ambiguous transactions require clarification before a write. Sterling maps unauthorized transactions to Unauthorized Transfer. Loan and validation requests need a description without invented transaction data. Existing records remain unchanged.
+
+Teni dev /chat-status is a read-only chat-token operation. A four-digit suffix requires a matching confirmed write from the same conversation. A private T-prefixed reference permits a new conversation to check status. Treat references as confidential. Only the unique local webchat record is read from Sterling. No global suffix lookup or customer-ID trust. Voice permissions remain unchanged.

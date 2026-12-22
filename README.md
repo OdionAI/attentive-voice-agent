@@ -568,3 +568,6 @@ lines into loopback speaker gating during playback. Collect four seconds of
 voiced caller audio in memory per call. Suppress interruptions until ready or
 when matching is unavailable. Ordinary listening remains enabled. Prioritize
 complaints and require explicit requests for human handoff.
+
+See deployment/access_cases/README.md for the isolated Sterling test connector's
+contact policy, five-minute deadline, and create-only Teni chat capability.

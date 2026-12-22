@@ -12,8 +12,9 @@ class Mock:
     def call(self, path, body=None):
         self.calls.append(path)
         if path == "case":
+            self.submitted = body["caseInfo"].copy()
             self.info = dict(
-                body["caseInfo"], id="X1", caseNo="000000000000042", status="Open"
+                body["caseInfo"], ownerId="auto_team", id="X1", caseNo="000000000000042", status="Open"
             )
             return {"caseId": "X1"}
         if path == "case/X1":
@@ -52,7 +53,7 @@ class TestCases(unittest.TestCase):
             amount="25",
             account_number="fixture",
             incident_time="yesterday at 2pm",
-            reason="test",
+            reason="failed transaction",
         )
         self.ref = dict(case_number="0042")
 
@@ -73,6 +74,17 @@ class TestCases(unittest.TestCase):
         self.assertTrue(self.fake.info["contactPhone"].startswith("000"))
         return x
 
+    def test_auto_assignment_survives_restart(self):
+        self.create()
+        self.assertIs(self.fake.submitted["isAutoAssigned"], True)
+        self.assertFalse({"ownerId","ownerType"} & self.fake.submitted.keys())
+        self.service = m.Cases(self.db,self.cfg,lambda _:self.fake)
+        self.assertEqual(self.action("case_status")["status"], "success")
+        self.fake.info["ownerId"] = self.cfg["owner"]
+        self.assertNotEqual(self.action("case_status")["status"], "success")
+        self.db.execute("DELETE FROM assigned_owners")
+        self.assertEqual(self.action("case_status")["status"], "success")
+
     def test_spoken_type(self):
         self.cfg["types"]["failed_transfer"] = "transfer"
         for name in (
@@ -87,12 +99,12 @@ class TestCases(unittest.TestCase):
             m.complaint_kind("", "The beneficiary did not receive the funds"),
             "failed_transfer",
         )
-        invalid = dict(self.args, complaint_type="unknown")
+        invalid = dict(self.args, complaint_type="unknown", reason="unclear")
         self.assertEqual(
             self.action("create_complaint_case", invalid)["status"], "needs_details"
         )
         self.assertFalse(self.fake.calls)
-        self.args["complaint_type"] = "Failed transfer"
+        self.args.update(complaint_type="Failed transfer",reason="transfer failed")
         self.create()
         self.assertEqual(self.fake.info["type"], "transfer")
 
@@ -251,3 +263,117 @@ class TestCases(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 self.action("case_status", args)
+
+
+class ContactTests(unittest.TestCase):
+    def setUp(self):
+        self.t = TestCases()
+        self.t.setUp()
+        self.addCleanup(self.t.doCleanups)
+        self.line = "+2348000000000"
+        self.t.req["caller"] = self.line
+        self.t.cfg.update(lines=[self.line])
+
+    def enable(self):
+        self.t.cfg.update(contact_mode="verified_or_confirmed", non_dialable_contacts=False)
+
+    def test_preserve_legacy(self):
+        self.t.create()
+        self.enable()
+        self.assertEqual(self.t.action("case_status")["status"], "success")
+        self.t.fake.info["contactPhone"] = self.line
+        self.assertNotEqual(self.t.action("case_status")["status"], "success")
+
+    def test_new_contact(self):
+        self.enable()
+        start = m.datetime.now(m.WAT)
+        self.t.action("create_complaint_case", self.t.args)
+        info = self.t.fake.info
+        self.assertEqual((info["contactNumber"], info["contactPhone"]), (self.line, self.line))
+        due = m.stamp(info["dueDate"]).replace(tzinfo=m.WAT)
+        self.assertAlmostEqual((due - start).total_seconds(), 300, delta=1.1)
+        self.assertEqual(self.t.action("case_status")["status"], "success")
+        with self.assertRaises(ValueError):
+            self.t.action("create_complaint_case", dict(self.t.args, contactNumber="other"))
+
+    def test_chat_denies_other_tools_and_replays(self):
+        self.enable()
+        req = dict(self.t.req, name="create_complaint_case", args=self.t.args,
+                   request="b"*64, chat_key="f"*64)
+        invoke = lambda: self.t.service.invoke(req, chat=True)
+        self.assertEqual(invoke()["status"], "denied")
+        req.update(confirmed=True)
+        self.assertEqual(invoke()["status"], "success")
+        self.assertEqual(invoke()["status"], "success")
+        self.assertEqual(self.t.fake.calls.count("case"), 1)
+        self.assertEqual(self.t.fake.info["origin"], "webchat")
+        self.assertIs(self.t.fake.submitted["isAutoAssigned"], True)
+        self.assertFalse({"ownerId","ownerType"} & self.t.fake.submitted.keys())
+        req["name"] = "close_complaint_case"
+        self.assertEqual(invoke()["status"], "denied")
+        self.assertEqual(self.t.action("case_status")["status"], "unavailable")
+
+    def test_separate_tokens(self):
+        import threading
+        srv = m.server(self.t.service, "a"*64, 0, chat_token="b"*64)
+        self.addCleanup(srv.server_close)
+        for path, token in [("/chat-create","a"),("/action","b")]:
+            th = threading.Thread(target=srv.handle_request,daemon=True)
+            th.start()
+            c=m.http.client.HTTPConnection(*srv.server_address, timeout=2)
+            c.request("POST",path,"{}",{"Authorization":"Bearer "+token*64})
+            self.assertEqual(c.getresponse().status,403)
+            c.close()
+            th.join(2)
+
+    def test_chat_read(self):
+        self.enable()
+        req = dict(self.t.req, name="create_complaint_case", args=self.t.args,
+                   request="b"*64, chat_key="f"*64,confirmed=True)
+        ref = self.t.service.invoke(req,chat=True)["message"].split()[-1]
+        self.assertRegex(ref,r"^T[A-F0-9]{20}0042$")
+        payload = dict(business=m.BUSINESS,agent=m.AGENT,reference="0042",receipts=[])
+        def read(**kw):
+            return self.t.service.chat_status(dict(payload,**kw))
+        calls = len(self.t.fake.calls)
+        for changes in [{},dict(receipts=["c"*64]), dict(reference="T"+"0"*20+"0042"),
+                        dict(name="close_complaint_case",reference=ref),dict(agent="wrong",reference=ref)]:
+            self.assertEqual(read(**changes)["status"],"unavailable")
+        self.assertEqual(len(self.t.fake.calls),calls)
+        self.assertIn("open",read(receipts=[req["request"]])["message"])
+        self.t.fake.info["status"]="Pending"
+        self.assertIn("pending",read(reference=ref)["message"])
+        self.t.db.execute("INSERT INTO cases SELECT 'X2',party,'10042',suffix FROM cases")
+        self.t.db.execute("INSERT INTO direct_contacts VALUES('X2')")
+        self.assertEqual(read(receipts=[req["request"]])["status"],"unavailable")
+        self.t.fake.info["origin"]="Voice"
+        self.assertNotEqual(read(reference=ref)["status"],"success")
+        self.assertEqual(self.t.fake.calls.count("case"),1)
+
+
+class Classification(unittest.TestCase):
+    def test_inbound(self):
+        samples={
+            "failed_transaction":["I was debited twice at the POS","The ATM did not dispense cash","card payment declined","I made a failed transaction"],
+            "failed_transfer":["Beneficiary has not been credited", "I transferred money but it was not received","My bank transfer failed"],
+            "unauthorized":["I didn't make this transfer", "unauthorised transaction", "I never approved this payment", "money left without my consent", "I don't recognize this debit", "I did not authorize this failed transfer"],
+            "fraud":["Account fraud detected","Someone hacked my account","I was scammed"],
+            "loan_request":["I want to apply for a loan","loan request"],
+            "validation_request":["I need my identity verified, a validation request", "verify my BVN"]
+        }
+        for k,examples in samples.items():
+            for text in examples:
+                self.assertEqual(m.complaint_kind("failed_transaction",text),k,text)
+        for text in ["i would like to log a case, an authorized transaction","I have a debit","I approved this transaction","not fraud","unexplained issue"]:
+            self.assertIsNone(m.complaint_kind("",text),text)
+        self.assertIsNone(m.complaint_kind("failed_transaction","an authorized transaction"))
+
+    def test_no_unknown_write(self):
+        t=TestCases()
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        r=t.action("create_complaint_case",dict(t.args,reason="an authorized transaction"))
+        self.assertEqual(r["status"],"needs_details")
+        self.assertIn("approve",r["message"])
+        self.assertFalse(t.fake.calls)
+        self.assertEqual(t.db.execute("select count(*) from writes").fetchone()[0],0)

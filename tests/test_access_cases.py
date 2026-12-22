@@ -251,3 +251,63 @@ class TestCases(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 self.action("case_status", args)
+
+
+class ContactTests(unittest.TestCase):
+    def setUp(self):
+        self.t = TestCases()
+        self.t.setUp()
+        self.addCleanup(self.t.doCleanups)
+        self.line = "+2348000000000"
+        self.t.req["caller"] = self.line
+        self.t.cfg.update(lines=[self.line])
+
+    def enable(self):
+        self.t.cfg.update(contact_mode="verified_or_confirmed", non_dialable_contacts=False)
+
+    def test_preserve_legacy(self):
+        self.t.create()
+        self.enable()
+        self.assertEqual(self.t.action("case_status")["status"], "success")
+        self.t.fake.info["contactPhone"] = self.line
+        self.assertNotEqual(self.t.action("case_status")["status"], "success")
+
+    def test_new_contact(self):
+        self.enable()
+        start = m.datetime.now(m.WAT)
+        self.t.action("create_complaint_case", self.t.args)
+        info = self.t.fake.info
+        self.assertEqual((info["contactNumber"], info["contactPhone"]), (self.line, self.line))
+        due = m.stamp(info["dueDate"]).replace(tzinfo=m.WAT)
+        self.assertAlmostEqual((due - start).total_seconds(), 300, delta=1.1)
+        self.assertEqual(self.t.action("case_status")["status"], "success")
+        with self.assertRaises(ValueError):
+            self.t.action("create_complaint_case", dict(self.t.args, contactNumber="other"))
+
+    def test_chat_denies_other_tools_and_replays(self):
+        self.enable()
+        req = dict(self.t.req, name="create_complaint_case", args=self.t.args,
+                   request="b"*64, chat_key="f"*64)
+        invoke = lambda: self.t.service.invoke(req, chat=True)
+        self.assertEqual(invoke()["status"], "denied")
+        req.update(confirmed=True)
+        self.assertEqual(invoke()["status"], "success")
+        self.assertEqual(invoke()["status"], "success")
+        self.assertEqual(self.t.fake.calls.count("case"), 1)
+        self.assertEqual(self.t.fake.info["origin"], "webchat")
+        req["name"] = "close_complaint_case"
+        self.assertEqual(invoke()["status"], "denied")
+        self.assertEqual(self.t.action("case_status")["status"], "unavailable")
+
+    def test_separate_tokens(self):
+        import threading
+        srv = m.server(self.t.service, "a"*64, 0, chat_token="b"*64)
+        self.addCleanup(srv.server_close)
+        for path, token in [("/chat-create","a"),("/action","b")]:
+            th = threading.Thread(target=srv.handle_request,daemon=True)
+            th.start()
+            c=m.http.client.HTTPConnection(*srv.server_address, timeout=2)
+            c.request("POST",path,"{}",{"Authorization":"Bearer "+token*64})
+            self.assertEqual(c.getresponse().status,403)
+            c.close()
+            th.join(2)

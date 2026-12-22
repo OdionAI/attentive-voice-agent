@@ -22,3 +22,16 @@ or transaction details. Roll back the adapter to the previous immutable
 release with the same private registry while idle.
 
 On case creation and correction, resolve today and yesterday against Nigeria time before writing the incident description. Ask for missing or ambiguous times. Roll back to b5d9305 with the registry unchanged at idle.
+
+## December 22 scoped test
+In the private connector, opt in with contact_mode=verified_or_confirmed.
+Only use verified SIP metadata for the two approved phone callers. New records
+store E.164 in both contact fields and WAT dueDate five minutes from submission.
+A separate registry table marks these records. Earlier records use the exact
+original non-dialable marker. Never rewrite those cases or export caller data.
+A distinct 64-character credential permits only /chat-create on loopback for
+the dedicated trial after explicit confirmation of a callback. Chat contacts
+are self-reported, never voice identity. Use webchat origin. Keep this sandbox
+synthetic. Test readback and wrong-scope denial before switching. At idle
+restore the previous private launcher and retain all registry tables. Old
+adapters cannot read new E.164 cases. No shared deployment.

@@ -241,7 +241,7 @@ class Cases:
             cfg["business"] == BUSINESS
             and cfg["agent"] == AGENT
             and cfg["test_only"] is True
-            and cfg["non_dialable_contacts"] is True
+            and (cfg.get("non_dialable_contacts") is True or cfg.get("contact_mode") == "verified_or_confirmed")
             and cfg["owner"]
             and cfg["creator"]
             and len(cfg["registry_key"]) >= 32
@@ -251,23 +251,25 @@ class Cases:
             """
         CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, party TEXT, number TEXT, suffix TEXT);
         CREATE INDEX IF NOT EXISTS by_caller ON cases(party,suffix);
+        CREATE TABLE IF NOT EXISTS direct_contacts (id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS writes (request TEXT PRIMARY KEY, party TEXT, response TEXT);
         """
         )
 
-    def invoke(self, req):
-        if (
-            req.get("business") != BUSINESS
-            or req.get("agent") != AGENT
-            or req.get("caller") not in self.cfg["lines"]
-        ):
+    def invoke(self, req, *, chat=False):
+        if req.get("business") != BUSINESS or req.get("agent") != AGENT:
+            return result(UNAVAILABLE, "denied")
+        direct = self.cfg.get("contact_mode") == "verified_or_confirmed"
+        if chat:
+            if not (direct and req.get("name") == "create_complaint_case"
+                    and req.get("confirmed") is True
+                    and re.fullmatch("[0-9a-f]{64}", req.get("chat_key", ""))):
+                return result(UNAVAILABLE, "denied")
+        elif req.get("caller") not in self.cfg["lines"]:
             return result(UNAVAILABLE, "denied")
         phone = req["caller"]
-        require(
-            phone == "fixture-A"
-            or phone == "fixture-B"
-            or re.fullmatch(r"\+234[789][0-9]{9}", phone)
-        )
+        require((not direct and phone in ("fixture-A", "fixture-B"))
+                or re.fullmatch(r"\+234[789][0-9]{9}", phone))
         name, args = req["name"], req["args"]
         if name == "get_current_time" and args == {}:
             now = datetime.now(timezone(timedelta(hours=1)))
@@ -282,11 +284,16 @@ class Cases:
             )
         )
         identity = [BUSINESS, AGENT, self.cfg["domain"], self.cfg["owner"], phone]
+        if chat:
+            identity.extend(["webchat", req["chat_key"]])
         party = hmac.digest(
             self.cfg["registry_key"].encode(), json.dumps(identity).encode(), "sha256"
         ).hex()
-        # The test case owner gets only a stable, non-dialable marker.
-        phone = "000" + str(int(party, 16) % 100000000).zfill(8)
+        marker = "000" + str(int(party, 16) % 100000000).zfill(8)
+        if not direct or (name != "create_complaint_case" and not self.db.execute(
+            "SELECT 1 FROM cases JOIN direct_contacts USING(id) WHERE party=? AND suffix=?",
+            (party, args.get("case_number"))).fetchone()):
+            phone = marker
         if name == "create_complaint_case":
             require(args.keys() <= FIELDS.keys())
             missing = [
@@ -322,6 +329,8 @@ class Cases:
         if name in WRITES:
             key = req["request"]
             require(re.fullmatch("[0-9a-f]{64}", key))
+            if chat:
+                key = hashlib.sha256(("chat:" + key).encode()).hexdigest()
             with self.db:
                 if not self.db.execute(
                     "INSERT OR IGNORE INTO writes VALUES(?,?,NULL)", (key, party)
@@ -338,7 +347,7 @@ class Cases:
                     )
         try:
             if name == "create_complaint_case":
-                response = self.create(client, phone, party, args)
+                response = self.create(client, phone, party, args, origin="webchat" if chat else "Voice")
             else:
                 response = self.existing(client, phone, party, name, args)
         except Exception:
@@ -379,13 +388,13 @@ class Cases:
         )
         return info, payload.get("caseTrace") or []
 
-    def create(self, client, phone, party, args):
+    def create(self, client, phone, party, args, *, origin="Voice"):
         kind = args.get("complaint_type", "failed_transaction")
         info = dict(
             title="Access Bank synthetic complaint",
             description=describe(args),
             type=self.cfg["types"][kind],
-            origin="Voice",
+            origin=origin,
             priority="High" if kind == "fraud" else "Low",
             creatorId=self.cfg["creator"],
             isAutoAssigned=False,
@@ -393,10 +402,16 @@ class Cases:
             ownerId=self.cfg["owner"],
             contactPhone=phone,
         )
+        direct = self.cfg.get("contact_mode") == "verified_or_confirmed"
+        if direct:
+            info.update(contactNumber=phone, dueDate=(
+                datetime.now(WAT) + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"))
         cid = client.call("case", {"caseInfo": info})["caseId"]
         verified, _ = self.fetch(client, cid, phone)
         num = verified["caseNo"]
         with self.db:
+            if direct:
+                self.db.execute("INSERT INTO direct_contacts VALUES(?)", (cid,))
             self.db.execute(
                 "INSERT INTO cases VALUES(?,?,?,?)", (cid, party, num, num[-4:])
             )
@@ -457,7 +472,7 @@ class Cases:
         return result("I have corrected your existing complaint.")
 
 
-def server(cases, token, port=18205):
+def server(cases, token, port=18205, *, chat_token=None):
     require(len(token) >= 32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -465,16 +480,20 @@ def server(cases, token, port=18205):
             pass
 
         def do_POST(self):
-            if self.path != "/action" or not hmac.compare_digest(
+            chat = self.path == "/chat-create"
+            expected = chat_token if chat else token
+            if self.path not in ("/action", "/chat-create") or not expected or (
+                chat and (len(expected) != 64 or expected == token)
+            ) or not hmac.compare_digest(
                 self.headers.get("Authorization", "").encode(),
-                ("Bearer " + token).encode(),
+                ("Bearer " + expected).encode(),
             ):
                 self.send_error(403)
                 return
             try:
                 n = int(self.headers["Content-Length"])
                 require(0 < n <= 16384)
-                response = cases.invoke(json.loads(self.rfile.read(n)))
+                response = cases.invoke(json.loads(self.rfile.read(n)), chat=chat)
             except Exception:
                 response = result("The request could not be completed.", "unknown")
             data = json.dumps(response).encode()

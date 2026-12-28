@@ -200,7 +200,7 @@ await writeFile(join(distribution, "ThirdPartyNotices/Packaging-NOTICE"),
 const commandOutput = (command, args) => execFileSync(command, args, { cwd: sdk, encoding: "utf8" }).trim();
 await writeFile(join(root, "BUILD_INFO.json"), JSON.stringify({
   version,
-  sourceRepository: "https://github.com/OdionAI/sales-girl-voice-agent",
+  sourceRepository: "https://github.com/OdionAI/attentive-voice-agent",
   sourceCommit: commandOutput("git", ["rev-parse", "HEAD"]),
   xcode: commandOutput("xcodebuild", ["-version"]),
   swift: commandOutput("xcrun", ["swift", "--version"]),

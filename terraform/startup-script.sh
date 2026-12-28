@@ -118,7 +118,7 @@ sudo -u "$VM_USER" bash -c "source .venv/bin/activate && pip install --upgrade p
 # 1. GCP Secret Manager (recommended)
 # 2. Or manually after VM creation
 # The startup script doesn't create .env to avoid storing secrets in Terraform state.
-# The shared sales-girl-platform-infra repo is expected to own the final runtime
+# The shared attentive-platform-infra repo is expected to own the final runtime
 # secret/bootstrap flow.
 
 # Install systemd services (will be enabled/started by deployment script)

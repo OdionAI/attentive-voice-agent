@@ -7,13 +7,13 @@ engineer or agent can pick up the work without losing context.
 
 - Branch: `wema-bank-poc`
 - Created from: `full-livekit-test`
-- Main implementation repo: `sales-girl-voice-agent`
-- Supporting repo if UI changes are needed: `sales-girl-dashboard`
+- Main implementation repo: `attentive-voice-agent`
+- Supporting repo if UI changes are needed: `attentive-dashboard`
 
 ## Current status
 
-- `full-livekit-test` has been pushed in `sales-girl-dashboard`.
-- `full-livekit-test` has been pushed in `sales-girl-voice-agent`.
+- `full-livekit-test` has been pushed in `attentive-dashboard`.
+- `full-livekit-test` has been pushed in `attentive-voice-agent`.
 - `wema-bank-poc` has been created locally from `full-livekit-test`.
 - This guide/progress documentation is being added on `wema-bank-poc`.
 - No Wema banking API tools have been implemented yet.

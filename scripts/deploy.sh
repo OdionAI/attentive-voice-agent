@@ -36,7 +36,7 @@ if [ ! -d "$APP_PATH" ]; then
             mkdir -p "$APP_BASE"
             cd "$APP_BASE"
             # We need repo URL and branch - these should be in environment or we'll use defaults
-            REPO_URL="${REPO_URL:-https://github.com/YOUR_ORG/sales-girl-voice-agent.git}"
+            REPO_URL="${REPO_URL:-https://github.com/YOUR_ORG/attentive-voice-agent.git}"
             REPO_BRANCH="${REPO_BRANCH:-main}"
             if [ ! -d ".git" ]; then
                 sudo -u "$VM_USER" git clone -b "$REPO_BRANCH" "$REPO_URL" .

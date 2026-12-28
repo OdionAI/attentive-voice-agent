@@ -203,7 +203,7 @@ def deploy(release, revision, enable_hausa_research=False, reply_grace_ms='0',
         # single-platform image and its Id matches the running container's.
         '--provenance=false', '--sbom=false',
         '--label', f'org.opencontainers.image.revision={revision}',
-        '--label', 'org.opencontainers.image.source=https://github.com/OdionAI/sales-girl-voice-agent',
+        '--label', 'org.opencontainers.image.source=https://github.com/OdionAI/attentive-voice-agent',
         '-t', new_image, str(release))
     native_env = previous_env | updates
     env_args = [arg for key in native_env for arg in ('--env', key)]

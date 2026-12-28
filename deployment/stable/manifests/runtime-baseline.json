@@ -1,7 +1,7 @@
 {
   "captured_at": "2026-09-02",
   "voice_agent": {
-    "repository": "https://github.com/OdionAI/sales-girl-voice-agent.git",
+    "repository": "https://github.com/OdionAI/attentive-voice-agent.git",
     "baseline_commit": "a498bfe15e629538efd3741f621db5eaabe01b14",
     "branch": "stable",
     "python": "3.12.7",

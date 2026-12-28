@@ -1,7 +1,7 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 ARG REVISION
-LABEL org.opencontainers.image.source="https://github.com/OdionAI/sales-girl-voice-agent" \
+LABEL org.opencontainers.image.source="https://github.com/OdionAI/attentive-voice-agent" \
       org.opencontainers.image.revision="${REVISION}"
 COPY agent/dynamic_tools.py /app/agent/dynamic_tools.py
 COPY agent/wema_passkey_bridge.py /app/agent/wema_passkey_bridge.py

@@ -15,7 +15,7 @@ provider "google" {
 }
 
 # Legacy standalone VM Terraform.
-# The shared source of truth for infrastructure is sales-girl-platform-infra.
+# The shared source of truth for infrastructure is attentive-platform-infra.
 resource "google_service_account" "sales_girl_vm" {
   account_id   = "sales-girl-vm-${var.environment}"
   display_name = "SalesGirl Voice Agent VM - ${var.environment}"

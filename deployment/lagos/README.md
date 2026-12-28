@@ -10,7 +10,7 @@ The worker image is built **from this repo at `main`** (or any SHA), using
 The image is labelled with its source so every deployment is traceable:
 
 ```
-org.opencontainers.image.source = https://github.com/OdionAI/sales-girl-voice-agent
+org.opencontainers.image.source = https://github.com/OdionAI/attentive-voice-agent
 org.opencontainers.image.revision = <full git SHA>
 ```
 
@@ -18,7 +18,7 @@ org.opencontainers.image.revision = <full git SHA>
 ```
 docker build -f deployment/lagos/Dockerfile \
   --label org.opencontainers.image.revision=$(git rev-parse HEAD) \
-  --label org.opencontainers.image.source=https://github.com/OdionAI/sales-girl-voice-agent \
+  --label org.opencontainers.image.source=https://github.com/OdionAI/attentive-voice-agent \
   -t attentive/voice:lagos-$(git rev-parse --short HEAD) .
 ```
 
@@ -261,7 +261,7 @@ Capacity admission stays in the existing Conversation service:
 - For an admitted call, Rust uses verified SIP/trunk/caller scope to call
   `POST /v1/internal/aicc/capacity/reservations/claim-by-caller`. A legacy
   `x-odion-capacity-reservation` header is also supported. These requests use
-  the existing `sales-girl-voice-agent` service role.
+  the existing `attentive-voice-agent` service role.
 - Rust heartbeats the acquired lease, releases it on hangup/startup failure, and
   finishes cleanup if cancellation races with a successful claim. A missing or
   denied reservation prevents admission.

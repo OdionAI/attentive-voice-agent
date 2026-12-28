@@ -49,9 +49,9 @@ export HYBRID_SHA=REPLACE_FULL_HANDOFF_COMMIT
 export REPLAY_ROOT="$HOME/odion-hybrid-replay"
 mkdir -p "$REPLAY_ROOT"
 cd "$REPLAY_ROOT"
-git clone https://github.com/OdionAI/sales-girl-voice-agent.git voice
+git clone https://github.com/OdionAI/attentive-voice-agent.git voice
 git -C voice checkout --detach "$HYBRID_SHA"
-git clone https://github.com/OdionAI/sales-girl-dashboard.git dashboard
+git clone https://github.com/OdionAI/attentive-dashboard.git dashboard
 git -C dashboard checkout --detach c14ad11a9578b4aa3d12a8593551eeb4c76ac86e
 git -C voice rev-parse HEAD
 git -C dashboard rev-parse HEAD
@@ -97,13 +97,13 @@ to gate 4. For a fresh local platform, clone these into `REPLAY_ROOT`:
 
 ```sh
 cd "$REPLAY_ROOT"
-git clone https://github.com/OdionAI/sales-girl-auth-service.git auth
+git clone https://github.com/OdionAI/attentive-auth-service.git auth
 git -C auth checkout --detach 14dd1bfd1f43004afdd5f8369f70fbb76ff50824
-git clone https://github.com/OdionAI/sales-girl-agent-config-service.git config
+git clone https://github.com/OdionAI/attentive-agent-config-service.git config
 git -C config checkout --detach 55a84767eba4a55fb6a1cce840fdb1e248731015
-git clone https://github.com/OdionAI/sales-girl-conversation-service.git conversations
+git clone https://github.com/OdionAI/attentive-conversation-service.git conversations
 git -C conversations checkout --detach 2df5f45c4cb016070548aab4dea6aa6651fd7747
-git clone https://github.com/OdionAI/sales-girl-voice-agent.git banking
+git clone https://github.com/OdionAI/attentive-voice-agent.git banking
 git -C banking checkout --detach 601e465032de148af392abdef801bdcc1c99cf1f
 git -C config apply --check ../voice/latency_lab/handoff/agent-config-tool-descriptions.patch
 git -C config apply ../voice/latency_lab/handoff/agent-config-tool-descriptions.patch

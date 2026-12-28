@@ -1,7 +1,7 @@
 # VAD noise gate + empty-final recovery — fix and test guide (2026-10-31)
 
 Branch: `fix/rvc-vad-empty-final` (based on `origin/main` = deployed `04bbb2c`).
-Scope: `sales-girl-voice-agent` → `latency_lab/` (the RVC LiveKit worker that serves
+Scope: `attentive-voice-agent` → `latency_lab/` (the RVC LiveKit worker that serves
 public calls). No dependency, contract, or config-format change.
 
 ---

@@ -25,7 +25,7 @@ The four short references synthesize successfully with the Helen-equivalent
 seed (`3536072912`) and Base ICL mode. Local audio previews are in
 `/Users/woron/Downloads/sales-girl-voices-wema-short-icl/synth-previews/`.
 
-This lab lives in `sales-girl-voice-agent` on the `speculative-generation` branch. It does **not** replace the production LiveKit worker (`python main.py` / `make run`). Production SIP and room dispatch stay on that worker.
+This lab lives in `attentive-voice-agent` on the `speculative-generation` branch. It does **not** replace the production LiveKit worker (`python main.py` / `make run`). Production SIP and room dispatch stay on that worker.
 
 This is the experimental speculative-generation pipeline for measuring the natural-conversation critical path using the Ascend realtime STT (`RSTT`), streaming LLM (`RLLM`), and streaming TTS (`RTTS`). Voice Lab loads each session-scoped agent configuration, supports read-only retrieval from only its attached knowledge bases, and exposes its configured ticket, email, and live-call hang-up actions.
 
@@ -117,7 +117,7 @@ traces are unchanged.
 
 ## Run
 
-From the `sales-girl-voice-agent` repository, on `speculative-generation`:
+From the `attentive-voice-agent` repository, on `speculative-generation`:
 
 ```bash
 python3 -m venv .venv-latency-lab

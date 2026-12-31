@@ -11,6 +11,10 @@ on:
         type: choice
         options: [keep, 'true', 'false']
         default: keep
+      use_maas:
+        description: Select Huawei MaaS DeepSeek V4.1 Flash 1214 (leave Gemini off)
+        type: boolean
+        default: false
       use_gemini:
         description: Enable Wema Vertex Gemini 3.5 Flash-Lite (otherwise preserve provider)
         type: boolean
@@ -58,6 +62,7 @@ jobs:
           cp deployment/lagos/ssh_config ~/.ssh/config
       - name: Deploy immutable Wema revision
         env:
+          USE_MAAS: ${{ inputs.use_maas }}
           USE_GEMINI: ${{ inputs.use_gemini }}
           VERIFY_ONLY: ${{ inputs.verify_only }}
           DEV_AIRTIME_DEMO: ${{ inputs.dev_transaction_demo }}
@@ -77,6 +82,7 @@ jobs:
             false) args+=(--airtime-demo off);;
             *) exit 2;;
           esac
+          if [[ "$USE_MAAS" == true ]]; then args+=(--use-maas); fi
           if [[ "$USE_GEMINI" == true ]]; then args+=(--use-gemini); fi
           if [[ "$VERIFY_ONLY" == true ]]; then args+=(--verify-only); fi
           ssh lagos-app python3 "$release/deployment/wema/deploy.py" --release "$release" --revision "$GITHUB_SHA" "${args[@]}"

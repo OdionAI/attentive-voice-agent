@@ -530,8 +530,8 @@ Keep it aligned with:
 
 ### Wema SAW model selection
 
-The dedicated [Wema overlay](deployment/wema/README.md) supports Gemini 3.5
-Flash-Lite via Vertex AI. Model selection is local to the Wema worker.
+The dedicated [Wema overlay](deployment/wema/README.md) supports Huawei MaaS DeepSeek
+V4.1 Flash 1214 and Vertex Gemini 3.5 Flash-Lite. Model selection is local to the Wema worker.
 
 SAW includes a spoken offer of further help after a successful Wema demo
 airtime purchase, data purchase or transfer.

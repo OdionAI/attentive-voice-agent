@@ -67,7 +67,9 @@ def main():
     args.add_argument('--airtime-demo', '--transaction-demo', dest='airtime_demo', choices=['on', 'off'])
     args.add_argument('--speech-profile', choices=('keep', 'off', 'english', 'dual'), default='keep')
     args.add_argument('--dual-verified', action='store_true')
-    args.add_argument('--use-gemini', action='store_true')
+    model = args.add_mutually_exclusive_group()
+    model.add_argument('--use-gemini', action='store_true')
+    model.add_argument('--use-maas', action='store_true')
     options = args.parse_args()
     if run('hostname') != 'attentive-lagos-server':
         raise RuntimeError('Wrong server')
@@ -94,6 +96,9 @@ def main():
         worker_env['WEMA_DEV_AIRTIME_DEMO'] = '1' if demo else '0'
         worker_env['WEMA_DEV_TRANSACTION_DEMO'] = '1' if demo else '0'
     binds = list(old['HostConfig'].get('Binds') or [])
+    if options.use_maas:
+        from deployment.wema.maas import verify
+        verify(worker_env, run)
     if options.use_gemini:
         from deployment.wema.vertex import verify
         verify(old, worker_env, binds, run)

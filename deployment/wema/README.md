@@ -129,6 +129,16 @@ restoration. Keep private runtime overlays and credentials out of Git.
 
 ## Wema SAW language model
 
+Select `use_maas=true` with `use_gemini=false` to run both languages on
+`deepseek-v4.1-flash-1214` at the Huawei Asia Pacific Singapore v2 endpoint.
+The worker uses its OpenAI-compatible adapter with thinking off. Deployment
+reads the existing Odion Lagos voice MaaS key on the host, validates its
+origin and checks streaming in an isolated process before draining calls.
+No MoMo container, credential or routing changes are involved. Run first
+with `verify_only=true`, then false. Keep speech and demo settings unchanged.
+Both model switches off preserve the current provider. Use the Gemini switch
+alone to restore Vertex.
+
 Use the manual main workflow with `use_gemini=true` and verify first. The
 default preserves the current provider. Gemini uses the pinned worker's native
 Google plugin, global Vertex gemini-3.5-flash-lite for both language settings,

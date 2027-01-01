@@ -4,7 +4,8 @@ import re
 import time
 import uuid
 
-from livekit.agents import llm
+from livekit.agents import llm, StopResponse
+from agent.wema_names import introduction
 
 from agent import wema_beneficiaries as saved
 from agent.salon_agent import SalonAgent
@@ -12,6 +13,15 @@ from agent.wema_transfer import ASK_AMOUNT
 
 
 def followup(bridge, text):
+    if bridge.flow.awaiting():
+        return None
+    if saved.list_intent(text) or (getattr(bridge, "list_page", None) and saved.MORE.fullmatch(text.lower().strip(" .,!?"))):
+        return saved.LIST, {}
+    choice = getattr(bridge, "name_choice", None)
+    if choice and saved.YES.fullmatch(text.lower().strip(" .,!?")):
+        if (time.monotonic() < choice[4] and saved.customer(bridge) == choice[0]
+                and saved.request_turns(bridge) in (choice[1], choice[1] + [text.lower().strip()])):
+            return saved.NAME, dict(choice[2])
     request = bridge.saved_request
     if not request or bridge.flow.awaiting():
         return None
@@ -45,14 +55,30 @@ def tool_chunk(name, args):
 
 
 class WemaAgent(SalonAgent):
+    async def on_user_turn_completed(self, turn_ctx, new_message):
+        await super().on_user_turn_completed(turn_ctx, new_message)
+        data = self.session.userdata
+        bridge = data.get("_wema_passkey_bridge") if isinstance(data, dict) else None
+        if bridge and saved.scoped(data) and saved.echoed(bridge, new_message.text_content or ""):
+            raise StopResponse()
+
     async def llm_node(self, chat_ctx, tools, model_settings):
         data = self.session.userdata
         bridge = data.get("_wema_passkey_bridge") if isinstance(data, dict) else None
         active = bridge and saved.scoped(data)
         last = chat_ctx.items[-1] if active and chat_ctx.items else None
         text = (last.text_content or "") if getattr(last, "role", None) == "user" else ""
-        if text and bridge.saved_request and getattr(model_settings, "tool_choice", None) != "none":
+        if text and getattr(model_settings, "tool_choice", None) != "none":
+            if saved.echoed(bridge, text):
+                return
             action = followup(bridge, text)
+            if not action and not bridge.flow.awaiting() and saved.customer(bridge):
+                action = saved.named_request(text)
+                if not action and not bridge.saved_request and not bridge.name_choice:
+                    suggestion = introduction(text)
+                    if suggestion:
+                        yield suggestion
+                        return
             if action and any(getattr(getattr(t, "info", None), "name", None) == action[0] for t in tools):
                 yield tool_chunk(*action)
                 return

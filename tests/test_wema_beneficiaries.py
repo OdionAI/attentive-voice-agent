@@ -333,7 +333,7 @@ class SavedTests(unittest.IsolatedAsyncioTestCase):
             yield "I can send two thousand naira to David."
             yield "Should I go ahead?"
         a = WemaAgent(instructions="Test")
-        self.say("Send 2000 to David")
+        self.say("Could you send 2000 to David")
         with patch.object(WemaAgent, 'session', self.session), patch.object(SalonAgent, "llm_node", speculative):
             reply = [c async for c in a.llm_node(self.history, [self.tool], None)]
         self.assertEqual(len(reply), 1)
@@ -364,3 +364,106 @@ class SavedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await before_tool(self.ctx, EXEC, {"operation_id":"new"}))["status"], "blocked")
         self.assertFalse(self.bridge.operations)
         self.assertIsNone(followup(self.bridge, "yes"))
+
+    async def test_name_yes_is_never_transfer_consent(self):
+        from agent.wema_turns import followup
+        self.fetch.return_value = [dict(ROW, destinationAccountName="Chisom Example")]
+        self.preview.update(recipient_name="Chisom Example", amount="100")
+        text = "Send 100 naira to Chishom at Wima Bank."
+        self.say(text)
+        _, args = saved.named_request(text)
+        await self.call(**args)
+        self.assertIn("Did you mean Chisom Example at Wema Bank?", self.session.say.call_args.args[0])
+        self.bridge.post.assert_not_called()
+        self.say("Yes.")
+        await self.call(**followup(self.bridge, "Yes.")[1])
+        self.assertEqual(self.bridge.operations, {"op": "transfer"})
+        self.assertEqual((await self.confirm())["status"], "blocked")
+        self.say("yes")
+        self.assertIsNone(await self.confirm())
+
+    async def test_suggestion_then_amount(self):
+        self.fetch.return_value = [dict(ROW, destinationAccountName="Chukwudi Example")]
+        self.preview.update(recipient_name="Chukwudi Example")
+        self.say("Send to Chukudi")
+        await self.call(recipient_name="Chukudi")
+        self.say("yes")
+        await self.call(recipient_name="Chukudi")
+        self.assertEqual(self.session.say.call_args.args[0], saved.ASK_AMOUNT)
+        self.say("Five thousand")
+        await self.call(recipient_name="Chukudi", amount="5000")
+        self.assertEqual(self.bridge.operations, {"op": "transfer"})
+
+    async def test_ambiguous_changed_and_rejected(self):
+        a = dict(ROW, destinationAccountName="Chisom Example")
+        b = dict(a, destinationAccountNumber="0000000009")
+        self.assertEqual(saved.suggest([a,b], "Chishom", ""), (None, saved.AMBIGUOUS))
+        self.assertEqual(saved.suggest([a], "Chishom", "Zenith"), (None, None))
+        self.fetch.return_value = [a]
+        self.say("Send 5000 to Chishom")
+        await self.call(recipient_name="Chishom", amount="5000")
+        self.fetch.return_value = [b]
+        self.say("yes")
+        await self.call(recipient_name="Chishom", amount="5000")
+        self.bridge.post.assert_not_called()
+        self.assertFalse(self.bridge.operations)
+        self.say("Send 5000 to Chishom")
+        await self.call(recipient_name="Chishom", amount="5000")
+        self.say("no")
+        await self.call(recipient_name="Chishom", amount="5000")
+        self.bridge.post.assert_not_called()
+
+    async def test_list_transcript(self):
+        from agent.wema_passkey_bridge import list_saved
+        self.fetch.return_value = [dict(ROW, destinationAccountName=name) for name in
+                                   ("Ada Musa", "Paul Example", "Chisom Example", "Chukwudi Example")]
+        self.say("Can I see my list of beneficiaries?")
+        await list_saved(self.ctx)
+        text = self.session.say.call_args.args[0]
+        self.assertIn("Ada Musa, Paul Example, Chisom Example", text)
+        self.assertNotIn("Chukwudi", text)
+        self.assertNotRegex(text, r"\d")
+        self.say("Next")
+        await list_saved(self.ctx)
+        self.assertIn("Chukwudi", self.session.say.call_args.args[0])
+        self.say("Send to Paul")
+        await list_saved(self.ctx)
+        self.assertEqual(self.fetch.await_count, 2)
+        self.bridge.post.assert_not_called()
+
+    async def test_paul_echo_transcript(self):
+        for line in ("Send to Paul.", "Andre now.", "Hundred naira.", "So that is super great.",
+                     "Hundred.", "One hundred.", "Saying no, this shit's gone.",
+                     "I used to. We have a chance. Yes. Yes. Continue."):
+            self.say(line)
+        self.history.add_message(role="assistant", content=saved.ASK_AMOUNT)
+        echo = "How much would you like to transfer now?"
+        self.assertTrue(saved.echoed(self.bridge, echo))
+        self.assertFalse(saved.echoed(self.bridge, "No, send one hundred."))
+        self.say(echo)
+        self.say("One hundred.")
+        self.say("One hundred.")
+        self.assertEqual(saved.request_turns(self.bridge)[0], "send to paul.")
+        self.assertEqual(saved.amount_reply("Hundred naira."), "100")
+        self.fetch.return_value = [dict(ROW, destinationAccountName="Paul Example")]
+        self.preview.update(recipient_name="Paul Example", amount="100")
+        await self.call(recipient_name="Paul", amount="100")
+        self.assertFalse(self.bridge.flow.awaiting())
+
+    async def test_purchases(self):
+        for kind in ("airtime", "data"):
+            args = dict(network="MTN", phone_number="08012345678", source_account="0000000001")
+            args.update(dict(amount="500") if kind == "airtime" else dict(package_id="test"))
+            preview = dict(args, amount="500.00", currency="NGN", package_name="1GB daily")
+            reply = dict(status="prepared", data=dict(operation_id="op", preview=preview))
+            name = f"wema_prepare_{kind}_purchase"
+            self.say("By a time for my number.")
+            result = await after_tool(self.ctx, name, reply, args)
+            self.assertEqual(result["data"], {"operation_id": "op"})
+            text = self.session.say.call_args.args[0]
+            self.assertIn("line ending in five six seven eight,", text)
+            self.assertIn("account ending in zero zero zero one.", text)
+            self.assertNotIn("zero eight zero", text)
+            preview["phone_number"] = "08000000000"
+            self.assertEqual((await after_tool(self.ctx, name, reply, args))["status"], "blocked")
+            self.assertFalse(self.bridge.operations)

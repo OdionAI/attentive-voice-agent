@@ -152,6 +152,14 @@ def stage(sources):
         if fingerprint == BEFORE[name]:
             source = fn(source)
         expected = AFTER[name]
+        if name == "/app/agent/pre_rvc_features.py":
+            # A check-in itself generates a thinking event. Only new activity
+            # should arm the next check-in, never a pause for that generation.
+            if sha256(source.encode()).hexdigest() == expected:
+                hold = ('            if hold_inactivity(userdata, session):\n'
+                        '                state["last_activity"] = time.monotonic()\n')
+                source = edit(source, hold + '                state["checked_in"] = False\n', hold)
+            expected = "12fa0fc77d5ae1af254b41566f80575fdcd0725e87e43a60f866b701d0d08132"
         if name == "/app/main.py":
             if sha256(source.encode()).hexdigest() == expected:
                 source = edit(source, "from agent.salon_agent import SalonAgent",

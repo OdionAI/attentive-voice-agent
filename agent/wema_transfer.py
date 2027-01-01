@@ -168,3 +168,37 @@ def transfer_confirmation(preview, args):
         money += " and " + words(kobo) + " kobo"
     return (f"I can transfer {money} to {name} at {bank}, account ending {ending(recipient)}, "
             f"from your account ending {ending(source)}. Should I go ahead?")
+
+
+def purchase_confirmation(preview, args, workflow):
+    if not isinstance(preview, dict) or preview.get("currency") != "NGN":
+        return None
+    source = str(preview.get("source_account") or "")
+    from agent.wema_caller_context import phone as local_phone
+    phone = local_phone(preview.get("phone_number"))
+    network = str(preview.get("network") or "").strip()
+    amount = str(preview.get("amount") or "")
+    if (not re.fullmatch(r"\d{10}", source) or not source.endswith(str(args.get("source_account") or ""))
+            or not re.fullmatch(r"0\d{10}", phone) or phone != local_phone(args.get("phone_number"))
+            or not re.fullmatch(r"[A-Za-z0-9 ]{2,20}", network) or re.search(r"\d{4}", network)
+            or bank_key(network) != bank_key(args.get("network"))
+            or not re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", amount) or Decimal(amount) <= 0):
+        return None
+    if workflow == "airtime":
+        requested = str(args.get("amount") or "").replace(",", "")
+        if not re.fullmatch(r"\d{1,9}(?:\.\d{1,2})?", requested) or Decimal(requested) != Decimal(amount):
+            return None
+        product = "airtime"
+    else:
+        if not args.get("package_id") or str(args["package_id"]) != str(preview.get("package_id")):
+            return None
+        plan = str(preview.get("package_name") or "").strip()
+        if not re.fullmatch(r"[\w .+()/-]{1,80}", plan) or len(re.sub(r"\D", "", plan)) >= 10:
+            return None
+        product = plan + " data"
+    naira, kobo = divmod(int(Decimal(amount)*100), 100)
+    price = words(naira) + " naira" + (" and " + words(kobo) + " kobo" if kobo else "")
+    def ending(value):
+        return " ".join(ONES[int(digit)] for digit in value[-4:])
+    return (f"I can buy {network} {product} for {price} for the line ending in {ending(phone)}, "
+            f"from your account ending in {ending(source)}. Should I go ahead?")

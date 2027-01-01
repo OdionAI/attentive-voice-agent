@@ -552,3 +552,7 @@ name or nickname. See [saved transfers](deployment/wema/README.md#saved-transfer
 Other-bank saved recipients use an independently verified, demo-only preview.
 RVC calls verify the signed dashboard dispatch before using saved recipients.
 SAW routes saved-recipient amount corrections through a verified preview before confirmation.
+
+SAW's dedicated demo reads masked purchase details and pages saved names.
+Similar names require separate clarification before transfer preparation.
+See [Wema call safeguards](deployment/wema/README.md#call-safeguards).

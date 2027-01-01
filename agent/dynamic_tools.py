@@ -507,8 +507,8 @@ def build_dynamic_http_tools(
 
         if (tool_name == "wema_prepare_transfer" and pre_hook is not None
                 and (active_agent_config or {}).get("_saw_saved_transfer") is True):
-            from .wema_beneficiaries import SCHEMA
-            from .wema_passkey_bridge import prepare_saved_transfer
+            from .wema_beneficiaries import SCHEMA, LIST_SCHEMA
+            from .wema_passkey_bridge import prepare_saved_transfer, list_saved
 
             async def _prepare_saved(ctx: RunContext, raw_arguments: dict[str, Any]):
                 if not _is_tool_enabled(ctx, "wema_prepare_transfer"):
@@ -516,5 +516,12 @@ def build_dynamic_http_tools(
                 return await prepare_saved_transfer(ctx, raw_arguments)
 
             dynamic_tools.append(function_tool(raw_schema=copy.deepcopy(SCHEMA))(_prepare_saved))
+
+            async def _list_saved(ctx: RunContext, raw_arguments: dict[str, Any]):
+                if not _is_tool_enabled(ctx, "wema_prepare_transfer") or raw_arguments:
+                    return {"status": "blocked"}
+                return await list_saved(ctx)
+
+            dynamic_tools.append(function_tool(raw_schema=copy.deepcopy(LIST_SCHEMA))(_list_saved))
 
     return dynamic_tools

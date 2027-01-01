@@ -25,7 +25,17 @@ SCHEMA = {
     }},
 }
 PROMPT = """
+PURCHASES (overrides earlier preview instructions):
+"By a time for my number" and "By time for my number" mean buy airtime for my line.
+Call wema_prepare_airtime_purchase or wema_prepare_data_purchase BEFORE asking
+for approval. The app alone reads the preview and asks for confirmation.
+Never offer your own confirmation, read a whole number, or repeat the preview.
+For phone or account endings use the final four digits only.
+
 SAVED TRANSFER RECIPIENTS (takes priority over manual transfer instructions):
+Use wema_list_saved_recipients for a requested list. Never use transaction
+history to find beneficiaries. Use the caller's original spelling even if
+unusual. The app handles suggestions and reads each verified preview.
 For a transfer to a person named by the caller without account digits, call
 wema_prepare_saved_transfer immediately with recipient_name (their spoken name
 or nickname), the exact amount if stated and bank only if the caller named it.
@@ -139,7 +149,7 @@ def same_name(a, b):
 
 
 def request_turns(bridge):
-    turns = caller_turns(bridge.session, bridge.history_start)
+    turns = [t for t in caller_turns(bridge.session, bridge.history_start) if not is_prompt(t)]
     for i in range(len(turns)-1, -1, -1):
         if re.search(r"\b(?:send|transfer|pay)\b", turns[i]):
             return turns[i:]
@@ -180,6 +190,7 @@ def amount_reply(text):
     """A complete reply to the NGN question, never a substring or a conversion."""
     text = text.lower().strip(" .,!?")
     text = re.sub(r"^(?:i said|i mean|i meant|that's|that is|it's|make it)[ ,]+", "", text)
+    text = re.sub(r"^hundred(?= naira$|$)", "one hundred", text)
     text = re.sub(r"^(?:₦|ngn\s*)\s*", "", text)
     text = re.sub(r"(?:\s+naira)?(?:,?\s+please)?$", "", text).strip()
     if re.fullmatch(r"(?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?", text):
@@ -286,3 +297,115 @@ async def interbank_demo(bridge, row, body):
                    bank_code=code, amount=body["amount"], currency="NGN")
     return {"status": "prepared", "data": {"operation_id": DEMO_PREFIX + uuid.uuid4().hex,
                                             "preview": preview, "demo": True}}
+
+
+LIST = "wema_list_saved_recipients"
+LIST_SCHEMA = dict(name=LIST, description="Read the caller's saved transfer recipients, three at a time. Only on an explicit list request.",
+                   parameters={"type": "object", "properties": {}})
+MORE = re.compile(r"(?:yes[, ]+)?(?:next(?: three| page)?|more|continue|(?:show|read|list) (?:me )?(?:more|the next three))")
+YES = re.compile(r"(?:yes|yeah|correct|that's right|that is correct|yes please|yes that's right)")
+
+
+def list_intent(text):
+    t = " ".join(tokens(text))
+    return (bool(re.search(r"\b(?:beneficiaries|beneficiary list|saved (?:payees|recipients))\b", t))
+            and bool(re.search(r"\b(?:list|who|see|show|read|tell|check|name|view)\b", t))
+            and not re.search(r"\b(?:send|transfer to|pay|delete|remove|add|not|cancel|stop|hide|clear)\b", t))
+
+
+def label(row):
+    name = str(row.get("destinationAccountName") or "").strip()
+    if len(name) <= 90 and name and all(c.isalpha() or c in " -'’." for c in name):
+        return name
+    return ""
+
+
+def identity(row):
+    return (row.get("destinationBankCode"), row.get("destinationAccountNumber"),
+            tuple(tokens(row.get("destinationAccountName"))))
+
+
+def suggest(rows, name, bank):
+    from agent.wema_names import one_edit
+    query = tokens(name)
+    if not query or not all(w.isalpha() for w in query):
+        return None, None
+    candidates = {}
+    for row in rows:
+        if not label(row):
+            continue
+        official = tokens(label(row))
+        near = False
+        for target in [official, tokens(row.get("nickName"))]:
+            if not target:
+                continue
+            # Never drop a conflicting surname or silently choose a near tie.
+            if len(query) == 1:
+                near |= any(one_edit(query[0], word) for word in target)
+            elif len(query) == len(target):
+                diffs = [(x,y) for x,y in zip(query,target) if x != y]
+                near |= len(diffs) == 1 and one_edit(*diffs[0])
+            if len(query) > 1 and "".join(query) in target:
+                near = True
+        bank_alias = bank_key(bank) in {"wima", "wimabank", "wimmer", "wimmerbank"}
+        hint = "Wema" if bank_alias else ("Zenith Bank" if bank_key(bank) in {"zenit", "zenitbank"} else bank)
+        if not near and not (hint != bank and set(query) <= set(official)):
+            continue
+        found, _ = resolve([row], label(row), hint)
+        if found:
+            candidates[identity(row)] = row
+    if len(candidates) > 1:
+        return None, AMBIGUOUS
+    if not candidates:
+        return None, None
+    row = next(iter(candidates.values()))
+    bank_text = " at Wema Bank" if row["destinationBankCode"] == "035" else ""
+    return row, f"Did you mean {label(row)}{bank_text}?"
+
+
+def is_prompt(text):
+    t = " ".join(tokens(text))
+    return bool(re.fullmatch(r"(?:how much (?:naira )?would you like to (?:transfer|send)(?: in naira| now)?|"
+                             r"are you still (?:with me|there)(?: or| on the transfer)?|"
+                             r"(?:please )?check (?:your|my) phone and approve (?:with |the )?face id)", t))
+
+
+def last_user(bridge):
+    items = bridge.session.history.items[bridge.history_start:]
+    return next(((item.text_content or "").lower().strip(" .,!?") for item in reversed(items)
+                 if getattr(item, "role", None) == "user"), "")
+
+
+def user_count(bridge):
+    return sum(getattr(item, "role", None) == "user" for item in bridge.session.history.items)
+
+
+def echoed(bridge, text):
+    if not is_prompt(text):
+        return False
+    for item in reversed(bridge.session.history.items):
+        role = getattr(item, "role", None)
+        if role == "assistant":
+            prior = item.text_content or ""
+            return is_prompt(prior) and tokens(prior)[:2] == tokens(text)[:2]
+        if role == "user" and tokens(item.text_content) != tokens(text):
+            break
+    return False
+
+
+def named_request(text):
+    # Preserve the ASR spelling for simple requests instead of letting the
+    # language model guess a different recipient or bank.
+    match = re.fullmatch(r"(?:please )?(?:send|transfer) (?:(.+?) )?to ([a-z]{3,30})"
+                         r"(?: at ([a-z ]{2,35}bank))?", text.lower().strip(" .,?!"))
+    if not match or match[2] in {"someone", "somebody", "account", "the", "bank", "another", "myself"}:
+        return None
+    args = {"recipient_name": match[2]}
+    if match[1] and match[1] != "money":
+        amount = amount_reply(match[1])
+        if not amount:
+            return None
+        args["amount"] = amount
+    if match[3]:
+        args["bank"] = match[3]
+    return NAME, args

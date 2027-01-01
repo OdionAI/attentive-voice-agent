@@ -115,6 +115,7 @@ class WemaPasskeyBridge:
         self.saved_lock = asyncio.Lock()
         self.saved_confirmation = None
         self.saved_request = None
+        self.name_choice = self.confirmed_name = self.list_page = None
         self.preload_enabled = False
         self.context_task: asyncio.Task | None = None
         self.progress: asyncio.Task | None = None
@@ -405,6 +406,7 @@ class WemaPasskeyBridge:
         self.operations.clear()
         self.saved_confirmation = None
         self.saved_request = None
+        self.name_choice = self.confirmed_name = self.list_page = None
         logger.info("[PASSKEY] outcome status=%s", data.get("status"))
         await self.say(text)
 
@@ -453,7 +455,10 @@ async def before_tool(ctx: Any, name: str, args: dict) -> dict | None:
         return None
     if is_wema(data) and bridge.flow.awaiting() and (name.startswith("wema_prepare_") or name == "wema_execute_prepared"):
         raise StopResponse()
+    if name == "wema_get_transactions" and saved.scoped(data) and saved.list_intent(saved.last_user(bridge)):
+        raise StopResponse()
     if name.startswith("wema_prepare_"):
+        bridge.name_choice = bridge.confirmed_name = bridge.list_page = None
         bridge.saved_request = None
     if name.startswith("wema_prepare_") and bridge.saved_confirmation:
         bridge.operations.pop(bridge.saved_confirmation[0], None)
@@ -508,7 +513,11 @@ async def after_tool(ctx: Any, name: str, result: Any, args: dict) -> Any:
     if bridge is None:
         return result
     reply = await bridge.result(name, result, args)
-    if name == "wema_prepare_transfer" and isinstance(reply, dict):
+    workflow = {"wema_prepare_transfer": "transfer"}.get(name)
+    if saved.scoped(_userdata(ctx)):
+        workflow = {"wema_prepare_airtime_purchase": "airtime",
+                    "wema_prepare_data_purchase": "data"}.get(name, workflow)
+    if workflow and isinstance(reply, dict):
         payload = reply.get("data") or {}
         operation = str(payload.get("operation_id") or "") if isinstance(payload, dict) else ""
         if reply.get("status") == "prepared" or operation:
@@ -516,16 +525,20 @@ async def after_tool(ctx: Any, name: str, result: Any, args: dict) -> Any:
             # could verify and queue the corresponding spoken preview.
             bridge.operations.pop(operation, None)
             try:
-                text = transfer_confirmation(payload.get("preview"), args)
+                from agent.wema_transfer import purchase_confirmation
+                text = (transfer_confirmation(payload.get("preview"), args) if workflow == "transfer"
+                        else purchase_confirmation(payload.get("preview"), args, workflow))
                 if not operation or not text or reply.get("status") != "prepared":
                     raise ValueError("Invalid transfer preview")
                 output = llm.ToolResult({"status": "prepared", "data": {"operation_id": operation}},
                                         reply_required=False)
                 await bridge.queue_prompt(text)
             except Exception:
-                logger.warning("[WEMA] transfer preview unavailable")
+                logger.warning("[WEMA] %s preview unavailable", workflow)
+                if workflow != "transfer":
+                    return {"status": "blocked", "message": "I couldn't verify the purchase. Nothing was bought."}
                 return {"status": "blocked", "message": "I couldn't verify the transfer details. Nothing was sent."}
-            bridge.operations[operation] = "transfer"
+            bridge.operations[operation] = workflow
             return output
     if name == "wema_execute_prepared" and isinstance(reply, dict) and reply.get("status") == "ceremony_started":
         # LiveKit treats None as reply_required=False. Avoid an empty Gemini
@@ -545,6 +558,8 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
         return None
     async with bridge.saved_lock:
         prior = bridge.saved_request
+        choice, confirmed = bridge.name_choice, bridge.confirmed_name
+        bridge.name_choice = bridge.confirmed_name = bridge.list_page = None
         bridge.saved_request = None
         bridge.operations.clear()
         bridge.transfer_preview_end = None
@@ -556,12 +571,20 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
         turns = saved.request_turns(bridge)
         name = str(args.get("recipient_name") or "").strip()
         bank = str(args.get("bank") or "").strip()
+        accepted = (choice and cif == choice[0] and choice[1] == turns[:-1]
+                    and saved.YES.fullmatch(saved.last_user(bridge)) and time.monotonic() < choice[4])
+        if choice and not accepted and turns and turns[:-1] == choice[1] and saved.YES.fullmatch(saved.last_user(bridge)):
+            return blocked
+        if accepted:
+            args = choice[2]
+            name, bank = args["recipient_name"], args.get("bank", "")
         if not saved.grounded(turns, name, bank):
             return {"status": "needs_input", "message": "What is the saved recipient's name and bank?"}
         bridge.active_posts += 1
         try:
             rows = await saved.fetch(cif)
             row, question = saved.resolve(rows, name, bank)
+            proposed, ask = saved.suggest(rows, name, bank) if question == saved.NO_MATCH else (None, None)
         except Exception:
             logger.warning("[WEMA] saved beneficiary lookup unavailable")
             return blocked
@@ -569,15 +592,25 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
             bridge.active_posts -= 1
         if cif != saved.customer(bridge) or saved.request_turns(bridge) != turns:
             return None
-        if question:
-            await bridge.queue_prompt(question)
-            return None
         turn = len(bridge.session.history.items)
         continuing = bool(prior and prior[0] == cif and prior[1] == turns[:-1]
                           and prior[2]["recipient_name"] == name and time.monotonic() < prior[3])
+        expected = choice[3] if accepted else (
+            confirmed if continuing and prior[2].get("bank", "") == bank else None)
+        if expected:
+            if not proposed or saved.identity(proposed) != expected:
+                await bridge.queue_prompt("Please repeat the full saved name and bank.")
+                return None
+            row, question = proposed, None
+            bridge.confirmed_name = expected
+        if question:
+            if proposed:
+                bridge.name_choice = cif, turns, dict(args), saved.identity(proposed), time.monotonic() + 60
+            await bridge.queue_prompt(ask or question)
+            return None
         details = {k: v for k, v in args.items() if k != "amount"}
         request = cif, turns, details, time.monotonic() + 120
-        amount = saved.money(turns, args.get("amount"), continuing, name, bank)
+        amount = saved.money(turns[:-1] if accepted else turns, args.get("amount"), continuing, name, bank)
         if not amount:
             bridge.saved_request = request
             bridge.amount_question_turn = turn
@@ -621,3 +654,43 @@ async def prepare_saved_transfer(ctx: Any, args: dict):
         finally:
             if bridge.active_tools:
                 await bridge.result(tool, None, body)
+
+
+async def list_saved(ctx):
+    bridge = _userdata(ctx).get("_wema_passkey_bridge")
+    if not bridge or bridge.flow.awaiting() or bridge.saved_lock.locked() or bridge.active_tools:
+        return None
+    async with bridge.saved_lock:
+        cif = saved.customer(bridge)
+        text = saved.last_user(bridge)
+        page = bridge.list_page
+        bridge.list_page = None
+        if not cif:
+            return None
+        if saved.list_intent(text):
+            offset = 0
+        elif (page and page[0] == cif and time.monotonic() < page[2]
+              and saved.MORE.fullmatch(text) and page[3] == saved.user_count(bridge)-1):
+            offset = page[1]
+        else:
+            return None
+        bridge.operations.clear()
+        bridge.saved_request = bridge.saved_confirmation = bridge.name_choice = bridge.confirmed_name = None
+        count = saved.user_count(bridge)
+        bridge.active_posts += 1
+        try:
+            rows = await saved.fetch(cif)
+            names = list(dict.fromkeys(saved.label(r) for r in rows if saved.label(r)))
+        except Exception:
+            await bridge.queue_prompt("I couldn't load your saved recipients. Please try again.")
+            return None
+        finally:
+            bridge.active_posts -= 1
+        if cif != saved.customer(bridge) or saved.user_count(bridge) != count:
+            return None
+        chunk = names[offset:offset+3]
+        message = "Your saved recipients include " + ", ".join(chunk) + "." if chunk else "No saved names to read."
+        if offset+3 < len(names):
+            bridge.list_page = cif, offset+3, time.monotonic()+60, count
+            message += " Say next for more."
+        await bridge.queue_prompt(message)

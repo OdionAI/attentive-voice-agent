@@ -222,3 +222,17 @@ cannot read a substitute confirmation. Currency conflicts and reported
 speech require a fresh answer. Repeating an amount renews the verified
 preview and invalidates the prior operation. Approval still requires a
 fresh affirmative answer, the bound caller and device proof.
+
+## Call safeguards
+
+Use the signed caller context for saved names. List names in groups of
+three on explicit request. Do not send the account list to the LLM or use
+transaction history to infer recipients. Recheck the list on selection.
+Exact matches take precedence. A spelling suggestion is a question only.
+Bind approval of the name to the current caller and recipient, expire it
+and require separate approval after the independent bank preview.
+
+For airtime and data, speak only the last four digits of each number.
+Filter repeats of the agent's questions without discarding corrections.
+Keep the 10-second check-in and 30-second post-check-in grace period.
+The check-in's own model activity must not reset the check-in flag.

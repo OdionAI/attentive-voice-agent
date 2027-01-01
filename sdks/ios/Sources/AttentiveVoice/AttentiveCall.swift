@@ -147,6 +147,12 @@ public final class AttentiveCall: ObservableObject {
     }
     #endif
 
+    /// A matching app resource lets the view start while the theme loads.
+    public var hasLocalOpening: Bool {
+        guard let sdkClient else { return false }
+        return LocalOpening.resource(agentID: sdkClient.agentID) != nil
+    }
+
     /// Refresh dashboard display settings without requesting microphone access or starting a call.
     public func loadConfiguration() async throws {
         guard let sdkClient else { throw CallError.invalidRequest }

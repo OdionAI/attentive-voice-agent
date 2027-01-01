@@ -222,3 +222,6 @@ four seconds. AttentiveAgentView and AttentiveCall start local playback
 after microphone permission while refreshing configuration and joining.
 Microphone publication waits until the clip finishes. Remove the resource
 to disable this feature. Other agents and credential providers are unchanged.
+
+For opted-in calls the opening can start while the theme loads. Automatic
+startup uses the normal in-call configuration check before creating a room.

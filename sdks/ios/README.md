@@ -211,3 +211,14 @@ during approval, mute, interruption, backgrounding and reconnection. Only
 the short post-approval checks can explicitly restore the previous speaker.
 This cannot detect every failure, including inaudible hardware output when
 the engine, routes and capture callbacks all appear healthy.
+
+### Optional local introduction
+
+Only for a matching worker supporting attentive.opening.v1. Add a short
+mono WAV named `AttentiveOpening-<agentID>.wav` to the host app's Copy
+Bundle Resources, substituting its exact public agent ID. Include only
+the introduction, leaving the question to the worker. Limit playback to
+four seconds. AttentiveAgentView and AttentiveCall start local playback
+after microphone permission while refreshing configuration and joining.
+Microphone publication waits until the clip finishes. Remove the resource
+to disable this feature. Other agents and credential providers are unchanged.

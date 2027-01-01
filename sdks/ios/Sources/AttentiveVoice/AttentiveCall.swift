@@ -14,6 +14,7 @@ protocol CallTransport: AnyObject {
     func setMicrophone(enabled: Bool) async throws
     func sendText(_ text: String) async throws -> String
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)? { get set }
+    func setLocalOpening(_ opening: LocalOpening)
     func setPasskeysEnabled(_ enabled: Bool)
     func beginApprovalAudioCheck() -> (() -> Void)?
     func setPasskeyDiagnostics(_ diagnostics: PasskeyDiagnostics)
@@ -22,6 +23,7 @@ protocol CallTransport: AnyObject {
 }
 
 extension CallTransport {
+    func setLocalOpening(_ opening: LocalOpening) {}
     var onPasskeyEvent: ((PasskeyTransportEvent) -> Void)? { get { nil } set {} }
     func setPasskeysEnabled(_ enabled: Bool) {}
     func beginApprovalAudioCheck() -> (() -> Void)? { nil }
@@ -158,9 +160,20 @@ public final class AttentiveCall: ObservableObject {
 
     /// callerToken is optional for general calls. Only your backend can issue authenticated caller context.
     public func start(callerToken: String? = nil, microphoneEnabled: Bool = true) async throws {
+        try await start(resolvingCallerToken: { callerToken }, microphoneEnabled: microphoneEnabled)
+    }
+
+    /// Resolve the signed token while the bundled introduction plays.
+    public func start(resolvingCallerToken resolve: @escaping @MainActor () async throws -> String?,
+                      microphoneEnabled: Bool = true) async throws {
         guard let sdkClient else { throw CallError.invalidRequest }
         try sdkClient.validate()
-        try await connect(microphoneEnabled: microphoneEnabled) { [self] in
+        let url = microphoneEnabled ? LocalOpening.resource(agentID: sdkClient.agentID) : nil
+        let earlyToken = url == nil ? try await resolve() : nil
+        try Task.checkCancellation()
+        try await connect(microphoneEnabled: microphoneEnabled, openingURL: url) { [self] in
+            let callerToken = url == nil ? earlyToken : try await resolve()
+            try Task.checkCancellation()
             // A preview can outlive a dashboard edit. Refresh before requesting a billable room.
             try await loadConfiguration()
             if configuration?.callerRequired == true && callerToken == nil { throw CallError.callerRequired }
@@ -227,7 +240,7 @@ public final class AttentiveCall: ObservableObject {
         try await connect(microphoneEnabled: microphoneEnabled) { try await provider.fetch(for: request) }
     }
 
-    private func connect(microphoneEnabled: Bool, credentials: @escaping () async throws -> CallCredentials) async throws {
+    private func connect(microphoneEnabled: Bool, openingURL: URL? = nil, credentials: @escaping () async throws -> CallCredentials) async throws {
         guard operation == nil, [.idle, .ended, .failed].contains(state) else { throw CallError.alreadyActive }
         try audioInputConfiguration.validate()
         do {
@@ -266,6 +279,9 @@ public final class AttentiveCall: ObservableObject {
             do {
                 if microphoneEnabled, !(await microphonePermission()) { throw CallError.microphoneDenied }
                 try Task.checkCancellation()
+                if let openingURL, let opening = LocalOpening(url: openingURL), opening.start() {
+                    connection.setLocalOpening(opening)
+                }
                 let credentials = try await credentials()
                 try Task.checkCancellation()
                 guard !credentials.participantToken.isEmpty, !credentials.roomName.isEmpty else { throw CallError.invalidResponse }

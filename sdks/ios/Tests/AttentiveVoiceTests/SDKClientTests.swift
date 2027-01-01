@@ -207,3 +207,19 @@ private final class SDKProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+final class LocalOpeningTests: XCTestCase {
+    @MainActor
+    func testOnlyMatchingAgentCanUseHostResource() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("AttentiveOpening-agt_demo.wav")
+        try Data("broken".utf8).write(to: file)
+        let bundle = try XCTUnwrap(Bundle(url: root))
+        XCTAssertNotNil(LocalOpening.resource(agentID: "agt_demo", bundle: bundle))
+        XCTAssertNil(LocalOpening.resource(agentID: "agt_other", bundle: bundle))
+        XCTAssertNil(LocalOpening.resource(agentID: "agt_../demo", bundle: bundle))
+        XCTAssertNil(LocalOpening(url: file))
+    }
+}

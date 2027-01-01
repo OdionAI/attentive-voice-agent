@@ -12,7 +12,7 @@ public struct AgentConfiguration: Decodable, Equatable, Sendable {
 
 struct SDKClient: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     private let apiKey: String
-    private let agentID: String
+    let agentID: String
     private let customerID: String?
     let phoneNumber: String?
     private let voiceLanguage: VoiceAccent?

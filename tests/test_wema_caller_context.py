@@ -137,3 +137,60 @@ class GreetingTests(unittest.IsolatedAsyncioTestCase):
         key = cache_key('Hello', data, {})
         self.assertNotEqual(key, cache_key('Hello', dict(data, tts_voice_id='voice-two'), {}))
         self.assertNotEqual(key, cache_key('Hello', dict(data, tts_seed='2'), {}))
+
+
+class LocalOpeningTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from unittest.mock import AsyncMock, Mock
+        from agent.wema_greeting import LocalOpening
+        self.peer = NS(identity="one")
+        self.bridge = NS(caller=lambda: self.peer, closed=False, track=asyncio.create_task,
+                         ctx=NS(room=NS(local_participant=NS(publish_data=AsyncMock()))))
+        self.local = LocalOpening(self.bridge)
+        self.session = NS(say=Mock(), tts=None)
+
+    def signal(self, value, identity="one"):
+        self.local.receive(NS(topic="attentive.opening.v1", participant=NS(identity=identity), data=value))
+
+    def start(self):
+        from agent.wema_greeting import SCRIPT, speak
+        return speak(self.session, SCRIPT, {"business_id": BUSINESS, "_local_opening": self.local},
+                     {}, allow_interruptions=False)
+
+    async def test_early_agent_waits_for_local_playback_and_mic(self):
+        from agent.wema_greeting import QUESTION
+        self.signal(b"playing")
+        job = self.start()
+        await asyncio.sleep(.01)
+        self.session.say.assert_not_called()
+        self.signal(b"ready")
+        await job
+        self.assertIsNone(self.start())
+        self.session.say.assert_called_once_with(QUESTION, allow_interruptions=False)
+
+    async def test_slow_agent_and_preconnected_caller(self):
+        from agent.wema_greeting import QUESTION
+        self.signal(b"ready")
+        await self.start()
+        self.session.say.assert_called_once_with(QUESTION, allow_interruptions=False)
+
+    async def test_legacy_and_other_participant(self):
+        from agent.wema_greeting import SCRIPT
+        self.signal(b"ready", "other")
+        await self.start()
+        self.session.say.assert_called_once_with(SCRIPT, allow_interruptions=False)
+
+    async def test_failed_playback(self):
+        from agent.wema_greeting import SCRIPT
+        self.signal(b"failed")
+        await self.start()
+        self.session.say.assert_called_once_with(SCRIPT, allow_interruptions=False)
+
+    async def test_close_during_playback(self):
+        self.signal(b"playing")
+        task = self.start()
+        await asyncio.sleep(0)
+        self.bridge.closed = True
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.session.say.assert_not_called()

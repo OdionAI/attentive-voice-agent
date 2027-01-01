@@ -236,3 +236,13 @@ For airtime and data, speak only the last four digits of each number.
 Filter repeats of the agent's questions without discarding corrections.
 Keep the 10-second check-in and 30-second post-check-in grace period.
 The check-in's own model activity must not reset the check-in flag.
+
+## Local introduction
+
+Deploy the worker before enabling the iOS resource. For the fixed inbound
+English SAW opening, the worker probes the single caller during startup
+on attentive.opening.v1. The SDK answers playing while joining and ready
+after successful local playback and microphone setup. The worker then
+speaks only the closing question. A missing, failed or incompatible client
+gets the full server greeting. No audio, names, account IDs or credentials
+are exchanged on this topic. This signal has no authority over banking.

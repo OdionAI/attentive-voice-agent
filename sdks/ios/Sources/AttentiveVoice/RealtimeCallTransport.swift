@@ -105,6 +105,24 @@ final class RealtimeCallTransport: NSObject, CallTransport {
         })
     }
 
+    private var opening: LocalOpening?
+    private var notifiedOpening = false
+
+    func setLocalOpening(_ opening: LocalOpening) { self.opening = opening }
+
+    private func signalOpening() {
+        guard let opening, !closing, transportConnected else { return }
+        let agents = room.remoteParticipants.values.filter { $0.kind == .agent }
+        guard agents.count == 1, let peer = agents.first?.identity else { return }
+        notifiedOpening = true
+        Task { @MainActor [weak self] in
+            guard let self, !self.closing, self.opening === opening else { return }
+            try? await self.room.localParticipant.publish(data: Data(opening.signal.utf8),
+                options: DataPublishOptions(destinationIdentities: [peer],
+                                            topic: "attentive.opening.v1", reliable: true))
+        }
+    }
+
     func connect(_ credentials: CallCredentials, microphoneEnabled: Bool) async throws {
         try Task.checkCancellation()
         try await room.connect(url: credentials.serverUrl.absoluteString, token: credentials.participantToken)
@@ -113,10 +131,19 @@ final class RealtimeCallTransport: NSObject, CallTransport {
         transportConnected = true
         listening.setConnected(true)
         for participant in room.remoteParticipants.values { updateAgent(participant) }
+        if let opening {
+            try await opening.waitForPlayback()
+            try Task.checkCancellation()
+            guard !closing else { throw CancellationError() }
+        }
         if microphoneEnabled { try await setMicrophone(enabled: true) }
+        opening?.markJoined()
+        signalOpening()
     }
 
     func disconnect() async {
+        opening?.stop()
+        opening = nil
         closing = true
         #if os(iOS)
         callAudio?.cancel()
@@ -192,6 +219,7 @@ final class RealtimeCallTransport: NSObject, CallTransport {
     private func updateAgent(_ participant: Participant) {
         guard !closing, participant.kind == .agent else { return }
         updatePasskeyPeer()
+        if !notifiedOpening { signalOpening() }
         sawAgent = true
         listening.updatePeer(identity: participant.identity?.stringValue,
                              version: participant.attributes["attentive.listening.version"],
@@ -283,6 +311,11 @@ extension RealtimeCallTransport: RoomDelegate {
 
     nonisolated func room(_ room: Room, participant: RemoteParticipant?, didReceiveData data: Data,
                           forTopic topic: String, encryptionType: EncryptionType) {
+        if topic == "attentive.opening.v1" {
+            guard participant?.kind == .agent, data == Data("probe".utf8) else { return }
+            Task { @MainActor [weak self] in self?.signalOpening() }
+            return
+        }
         if topic == "attentive.fido2.v1" {
             guard participant?.kind == .agent, let identity = participant?.identity, data.count <= 14_000 else {
                 Task { @MainActor [weak self] in self?.passkeyDiagnostics?.record(.receipt, .ignored, reason: .invalidRequest) }

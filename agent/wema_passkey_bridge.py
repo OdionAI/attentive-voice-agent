@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 from livekit.agents import StopResponse, llm
 from agent.wema_media import observe
+from agent.wema_greeting import LocalOpening
 from agent import wema_beneficiaries as saved
 from agent.wema_transfer import SAW, WEMA, ASK_AMOUNT, ASK_BANK, bank_key, caller_turns, missing_detail, transfer_confirmation
 from latency_lab.passkey import PasskeyFlow, TOPIC
@@ -435,6 +436,12 @@ def attach(ctx: Any, session: Any, userdata: dict, active_config: dict) -> None:
         active_config["_saw_saved_transfer"] = True
     userdata["_wema_passkey_bridge"] = bridge
     ctx.room.on("data_received", bridge.on_data)
+    if (str(userdata.get("agent_config_id", "")).replace("-", "").lower() == SAW
+            and not userdata.get("outbound_call") and bridge.caller() is not None):
+        local = LocalOpening(bridge)
+        userdata["_local_opening"] = local
+        ctx.room.on("data_received", local.receive)
+        bridge.track(local.probe())
     ctx.add_shutdown_callback(bridge.close)
     bridge.start_accounts()
     bridge.track(observe(bridge))

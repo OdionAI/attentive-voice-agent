@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import XCTest
 @testable import AttentiveVoice
 
@@ -205,5 +206,48 @@ private final class SDKProtocol: URLProtocol {
             httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: response))
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+final class LocalOpeningTests: XCTestCase {
+    @MainActor
+    func testCompleteGreetingRequiresPlaybackThenAcknowledgement() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
+        let frames = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 107520))
+        frames.frameLength = 107520
+        do {
+            let output = try AVAudioFile(forWriting: file, settings: format.settings)
+            try output.write(from: frames)
+        }
+        let opening = try XCTUnwrap(LocalOpening(url: file))
+        opening.acknowledge()
+        XCTAssertFalse(opening.listening)
+        XCTAssertEqual(opening.signal, "playing")
+        opening.audioPlayerDidFinishPlaying(try AVAudioPlayer(contentsOf: file), successfully: true)
+        await Task.yield()
+        XCTAssertEqual(opening.signal, "ready")
+        opening.acknowledge()
+        XCTAssertTrue(opening.listening)
+        opening.stop()
+        opening.acknowledge()
+        XCTAssertFalse(opening.listening)
+        XCTAssertEqual(opening.signal, "failed")
+    }
+
+
+    @MainActor
+    func testOnlyMatchingAgentCanUseHostResource() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("AttentiveGreeting-agt_demo.wav")
+        try Data("broken".utf8).write(to: file)
+        let bundle = try XCTUnwrap(Bundle(url: root))
+        XCTAssertNotNil(LocalOpening.resource(agentID: "agt_demo", bundle: bundle))
+        XCTAssertNil(LocalOpening.resource(agentID: "agt_other", bundle: bundle))
+        XCTAssertNil(LocalOpening.resource(agentID: "agt_../demo", bundle: bundle))
+        XCTAssertNil(LocalOpening(url: file))
     }
 }

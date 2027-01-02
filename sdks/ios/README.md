@@ -211,3 +211,15 @@ during approval, mute, interruption, backgrounding and reconnection. Only
 the short post-approval checks can explicitly restore the previous speaker.
 This cannot detect every failure, including inaudible hardware output when
 the engine, routes and capture callbacks all appear healthy.
+
+### Optional full local greeting
+
+Use only with an attentive.opening.v2 worker. Bundle the complete approved
+WAV including the question as `AttentiveGreeting-<agentID>.wav` in the
+host target. Use the exact public agent ID. Limit playback to six seconds.
+AttentiveAgentView and AttentiveCall play it after microphone permission
+while loading the theme, credentials and room. The microphone is warmed
+muted. On completion the first reply is buffered in memory for up to
+30 seconds. Once the worker acknowledges the greeting, the same track
+carries buffered then live audio. A failed connection or hang-up discards
+pending audio. Release the worker first. Remove the resource to disable.

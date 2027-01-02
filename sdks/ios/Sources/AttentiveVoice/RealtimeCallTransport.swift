@@ -68,6 +68,19 @@ final class RealtimeCallTransport: NSObject, CallTransport {
     }, publish: { [weak self] enabled in
         guard let self, !self.closing else { throw CancellationError() }
         if enabled { try self.microphone.prepareToEnable() }
+        if enabled, let buffer = self.pendingReply {
+            guard self.opening?.listening == true, let track = buffer.recorder?.track,
+                  let deadline = self.replyDeadline, ContinuousClock.now < deadline else {
+                throw CallError.connectionFailed
+            }
+            // Publish exactly the track whose buffered frames carry this SID.
+            // The transport drains it once when the agent subscribes.
+            _ = try await self.room.localParticipant.publish(audioTrack: track,
+                options: AudioPublishOptions(preConnect: true))
+            self.pendingReply = nil
+            self.publishedReply = buffer
+            return
+        }
         try await self.room.localParticipant.setMicrophone(enabled: enabled,
             captureOptions: AudioCaptureOptions(echoCancellation: true, autoGainControl: true, noiseSuppression: true))
     }, didApply: { [weak self] enabled in
@@ -105,6 +118,68 @@ final class RealtimeCallTransport: NSObject, CallTransport {
         })
     }
 
+    private var opening: LocalOpening?
+    private var notifiedOpening = false
+
+    private var captureTask: Task<Void, Error>?
+    private var pendingReply: PreConnectAudioBuffer?
+    private var publishedReply: PreConnectAudioBuffer?
+    private var replyDeadline: ContinuousClock.Instant?
+
+    func setLocalOpening(_ opening: LocalOpening) {
+        self.opening = opening
+        // Begin independently of token refresh and room.connect. Never publish
+        // the greeting or start buffering before successful local completion.
+        captureTask = Task { @MainActor [weak self] in
+            let audio = AudioManager.shared
+            let warm = !audio.isRecordingAlwaysPreparedMode
+            if warm { try? await audio.setRecordingAlwaysPreparedMode(true) }
+            do {
+                try await opening.waitForPlayback()
+                try Task.checkCancellation()
+                if let self, !self.closing, opening.signal == "ready" {
+                    try self.microphone.prepareToEnable()
+                    let buffer = PreConnectAudioBuffer(room: self.room)
+                    self.pendingReply = buffer
+                    self.replyDeadline = .now + .seconds(29)
+                    try await buffer.startRecording(timeout: 30)
+                    if Task.isCancelled || self.closing {
+                        buffer.stopRecording(flush: true)
+                        try? audio.stopLocalRecording()
+                        throw CancellationError()
+                    }
+                }
+            } catch {
+                if warm { try? await audio.setRecordingAlwaysPreparedMode(false) }
+                throw error
+            }
+            if warm { try? await audio.setRecordingAlwaysPreparedMode(false) }
+        }
+    }
+
+    private func awaitListener(_ opening: LocalOpening) async throws {
+        let timeout = ContinuousClock.now + .seconds(25)
+        while !opening.listening {
+            try Task.checkCancellation()
+            guard !closing, ContinuousClock.now < timeout else { throw CallError.connectionFailed }
+            signalOpening()
+            try await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
+    private func signalOpening() {
+        guard let opening, !closing, transportConnected else { return }
+        let agents = room.remoteParticipants.values.filter { $0.kind == .agent }
+        guard agents.count == 1, let peer = agents.first?.identity else { return }
+        notifiedOpening = true
+        Task { @MainActor [weak self] in
+            guard let self, !self.closing, self.opening === opening else { return }
+            try? await self.room.localParticipant.publish(data: Data(opening.signal.utf8),
+                options: DataPublishOptions(destinationIdentities: [peer],
+                                            topic: "attentive.opening.v2", reliable: true))
+        }
+    }
+
     func connect(_ credentials: CallCredentials, microphoneEnabled: Bool) async throws {
         try Task.checkCancellation()
         try await room.connect(url: credentials.serverUrl.absoluteString, token: credentials.participantToken)
@@ -113,11 +188,31 @@ final class RealtimeCallTransport: NSObject, CallTransport {
         transportConnected = true
         listening.setConnected(true)
         for participant in room.remoteParticipants.values { updateAgent(participant) }
+        if let opening {
+            try await captureTask?.value
+            try Task.checkCancellation()
+            guard !closing else { throw CancellationError() }
+            signalOpening()
+            if opening.signal == "ready" { try await awaitListener(opening) }
+        }
         if microphoneEnabled { try await setMicrophone(enabled: true) }
+
     }
 
     func disconnect() async {
+        captureTask?.cancel()
+        opening?.stop()
+        opening = nil
         closing = true
+        _ = try? await captureTask?.value
+        captureTask = nil
+        if let pendingReply {
+            pendingReply.stopRecording(flush: true)
+            try? AudioManager.shared.stopLocalRecording()
+            self.pendingReply = nil
+        }
+        publishedReply?.stopRecording(flush: true)
+        publishedReply = nil
         #if os(iOS)
         callAudio?.cancel()
         callAudio = nil
@@ -192,6 +287,7 @@ final class RealtimeCallTransport: NSObject, CallTransport {
     private func updateAgent(_ participant: Participant) {
         guard !closing, participant.kind == .agent else { return }
         updatePasskeyPeer()
+        if !notifiedOpening { signalOpening() }
         sawAgent = true
         listening.updatePeer(identity: participant.identity?.stringValue,
                              version: participant.attributes["attentive.listening.version"],
@@ -283,6 +379,17 @@ extension RealtimeCallTransport: RoomDelegate {
 
     nonisolated func room(_ room: Room, participant: RemoteParticipant?, didReceiveData data: Data,
                           forTopic topic: String, encryptionType: EncryptionType) {
+        if topic == "attentive.opening.v2" {
+            guard participant?.kind == .agent, let peer = participant?.identity, data.count <= 10 else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !self.closing, self.transportConnected else { return }
+                let agents = self.room.remoteParticipants.values.filter { $0.kind == .agent }
+                guard agents.count == 1, agents.first?.identity == peer else { return }
+                if data == Data("probe".utf8) { self.signalOpening() }
+                if data == Data("listening".utf8) { self.opening?.acknowledge() }
+            }
+            return
+        }
         if topic == "attentive.fido2.v1" {
             guard participant?.kind == .agent, let identity = participant?.identity, data.count <= 14_000 else {
                 Task { @MainActor [weak self] in self?.passkeyDiagnostics?.record(.receipt, .ignored, reason: .invalidRequest) }

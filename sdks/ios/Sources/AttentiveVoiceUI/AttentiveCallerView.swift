@@ -83,7 +83,8 @@ struct CallerContent: View {
 
     private func start() async throws {
         if let startCall {
-            try await waitForAnimation()
+            // Local audio and credential setup need no rendered WebKit frame.
+            if !microphoneOnStart || !call.hasLocalOpening { try await waitForAnimation() }
             try Task.checkCancellation()
             try await startCall()
         } else {

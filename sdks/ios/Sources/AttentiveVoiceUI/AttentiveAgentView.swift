@@ -93,18 +93,22 @@ public struct AttentiveAgentView: View {
     }
     #endif
 
+    private var startWhileLoading: Bool {
+        startsAutomatically && microphoneOnStart && call.hasLocalOpening
+    }
+
     public var body: some View {
         Group {
-            if let metadata = call.configuration {
+            if call.configuration != nil || startWhileLoading {
+                let metadata = call.configuration
                 CallerContent(call: call, request: $request,
-                    configuration: .init(title: metadata.title, agentName: metadata.agentName,
-                                         showsToolWaitSelection: false, themeKey: metadata.themeKey),
+                    configuration: .init(title: metadata?.title ?? "Calling…", agentName: metadata?.agentName ?? "Assistant",
+                                         showsToolWaitSelection: false, themeKey: metadata?.themeKey),
                     enrollment: nil, microphoneOnStart: microphoneOnStart, onSettings: nil,
                     startsAutomatically: startsAutomatically,
                     startCall: {
-                        let token = try await callerToken?()
-                        try Task.checkCancellation()
-                        try await call.start(callerToken: token, microphoneEnabled: microphoneOnStart)
+                        try await call.start(resolvingCallerToken: { try await callerToken?() },
+                                             microphoneEnabled: microphoneOnStart)
                     })
             } else {
                 VStack(spacing: 16) {
@@ -126,7 +130,7 @@ public struct AttentiveAgentView: View {
             call?.passkeyPresentationAnchor = resolveWindow
         })
         .preferredColorScheme(appearance.colorScheme)
-        .task { if call.configuration == nil { await load() } }
+        .task { if call.configuration == nil && !startWhileLoading { await load() } }
     }
 
     private func load() async {

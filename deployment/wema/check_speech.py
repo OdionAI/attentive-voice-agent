@@ -24,6 +24,13 @@ DATA = {"business_id": BUSINESS, "agent_config_id": "check"}
 
 
 class RealOverlay(unittest.IsolatedAsyncioTestCase):
+    def test_preconnect_contract(self):
+        from livekit.agents import AgentSession
+        from livekit.agents.voice.room_io.types import AudioInputOptions
+        self.assertTrue(AudioInputOptions().pre_connect_audio)
+        self.assertTrue(callable(AgentSession._conversation_item_added))
+
+
     def setUp(self):
         ctx = patch.dict(os.environ, ENV, clear=True)
         ctx.start()

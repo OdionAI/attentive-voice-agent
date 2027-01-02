@@ -212,16 +212,14 @@ the short post-approval checks can explicitly restore the previous speaker.
 This cannot detect every failure, including inaudible hardware output when
 the engine, routes and capture callbacks all appear healthy.
 
-### Optional local introduction
+### Optional full local greeting
 
-Only for a matching worker supporting attentive.opening.v1. Add a short
-mono WAV named `AttentiveOpening-<agentID>.wav` to the host app's Copy
-Bundle Resources, substituting its exact public agent ID. Include only
-the introduction, leaving the question to the worker. Limit playback to
-four seconds. AttentiveAgentView and AttentiveCall start local playback
-after microphone permission while refreshing configuration and joining.
-Microphone publication waits until the clip finishes. Remove the resource
-to disable this feature. Other agents and credential providers are unchanged.
-
-For opted-in calls the opening can start while the theme loads. Automatic
-startup uses the normal in-call configuration check before creating a room.
+Use only with an attentive.opening.v2 worker. Bundle the complete approved
+WAV including the question as `AttentiveGreeting-<agentID>.wav` in the
+host target. Use the exact public agent ID. Limit playback to six seconds.
+AttentiveAgentView and AttentiveCall play it after microphone permission
+while loading the theme, credentials and room. The microphone is warmed
+muted. On completion the first reply is buffered in memory for up to
+30 seconds. Once the worker acknowledges the greeting, the same track
+carries buffered then live audio. A failed connection or hang-up discards
+pending audio. Release the worker first. Remove the resource to disable.

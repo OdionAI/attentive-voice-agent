@@ -237,12 +237,13 @@ Filter repeats of the agent's questions without discarding corrections.
 Keep the 10-second check-in and 30-second post-check-in grace period.
 The check-in's own model activity must not reset the check-in flag.
 
-## Local introduction
+## Full local greeting
 
-Deploy the worker before enabling the iOS resource. For the fixed inbound
-English SAW opening, the worker probes the single caller during startup
-on attentive.opening.v1. The SDK answers playing while joining and ready
-after successful local playback and microphone setup. The worker then
-speaks only the closing question. A missing, failed or incompatible client
-gets the full server greeting. No audio, names, account IDs or credentials
-are exchanged on this topic. This signal has no authority over banking.
+Deploy the worker before enabling the iOS resource. The inbound SAW worker
+probes the sole caller over attentive.opening.v2. Only a successful full
+playback can send ready. The worker adds its own fixed assistant greeting
+to both session and model history, sends listening and skips spoken output.
+The SDK publishes its recorded track with the pre-connect flag, so the
+worker consumes buffered audio before live frames. Keep pre-connect audio
+enabled. Older clients and failed playback use the complete server opening.
+Opening messages contain no banking data and confer no authority.

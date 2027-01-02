@@ -82,7 +82,7 @@ async def audio(tts, text: str, key: str, *, directory: Path = CACHE, frame_fact
                 os.unlink(temporary)
 
 
-TOPIC = "attentive.opening.v1"
+TOPIC = "attentive.opening.v2"
 QUESTION = "How can I help you today?"
 SCRIPT = "Hello, thanks for calling Wema Bank. This is Saw. " + QUESTION
 
@@ -97,6 +97,7 @@ class LocalOpening:
         self.finished = asyncio.Event()
         self.ready = False
         self.used = False
+        self.committed = False
 
     def current(self):
         caller = self.bridge.caller()
@@ -110,10 +111,19 @@ class LocalOpening:
             except Exception:
                 logger.debug("[GREETING] local playback check unavailable")
 
+    async def acknowledge(self):
+        if self.current() and self.committed:
+            await self.bridge.ctx.room.local_participant.publish_data(
+                b"listening", topic=TOPIC, reliable=True, destination_identities=[self.identity])
+
     def receive(self, packet):
         sender = getattr(packet, "participant", None)
-        if (self.finished.is_set() or not self.current() or getattr(sender, "identity", None) != self.identity
+        if (not self.current() or getattr(sender, "identity", None) != self.identity
                 or getattr(packet, "topic", "") != TOPIC):
+            return
+        if self.finished.is_set():
+            if self.committed and packet.data == b"ready":
+                self.bridge.track(self.acknowledge())
             return
         if packet.data == b"playing":
             self.started.set()
@@ -129,12 +139,26 @@ class LocalOpening:
             if not self.started.is_set():
                 await asyncio.wait_for(self.started.wait(), .35)
             if not self.bridge.closed and not self.finished.is_set():
-                await asyncio.wait_for(self.finished.wait(), 5)
+                await asyncio.wait_for(self.finished.wait(), 8)
         except asyncio.TimeoutError:
             pass
         if self.bridge.closed:
             return
-        text = QUESTION if self.ready and self.current() else SCRIPT
+        self.finished.set()
+        if self.ready and self.current():
+            # Never accept caller-provided text as an assistant message. Record
+            # the approved script once before permitting the microphone publish.
+            agent = session.current_agent
+            history = agent.chat_ctx.copy()
+            item = history.add_message(role="assistant", content=SCRIPT)
+            await agent.update_chat_ctx(history)
+            if not self.current():
+                return
+            session._conversation_item_added(item)
+            self.committed = True
+            await self.acknowledge()
+            return
+        text = SCRIPT
         try:
             _say(session, text, data, config, allow_interruptions=allow_interruptions)
         except Exception:

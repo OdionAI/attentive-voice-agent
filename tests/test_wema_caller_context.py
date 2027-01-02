@@ -147,10 +147,12 @@ class LocalOpeningTests(unittest.IsolatedAsyncioTestCase):
         self.bridge = NS(caller=lambda: self.peer, closed=False, track=asyncio.create_task,
                          ctx=NS(room=NS(local_participant=NS(publish_data=AsyncMock()))))
         self.local = LocalOpening(self.bridge)
-        self.session = NS(say=Mock(), tts=None)
+        from livekit.agents import llm
+        self.session = NS(say=Mock(), tts=None, _conversation_item_added=Mock(),
+                          current_agent=NS(chat_ctx=llm.ChatContext(), update_chat_ctx=AsyncMock()))
 
     def signal(self, value, identity="one"):
-        self.local.receive(NS(topic="attentive.opening.v1", participant=NS(identity=identity), data=value))
+        self.local.receive(NS(topic="attentive.opening.v2", participant=NS(identity=identity), data=value))
 
     def start(self):
         from agent.wema_greeting import SCRIPT, speak
@@ -166,13 +168,19 @@ class LocalOpeningTests(unittest.IsolatedAsyncioTestCase):
         self.signal(b"ready")
         await job
         self.assertIsNone(self.start())
-        self.session.say.assert_called_once_with(QUESTION, allow_interruptions=False)
+        self.session.say.assert_not_called()
+        self.session._conversation_item_added.assert_called_once()
+        self.assertTrue(self.session._conversation_item_added.call_args.args[0].text_content.endswith(QUESTION))
+        self.assertEqual(self.bridge.ctx.room.local_participant.publish_data.call_args.args[0], b"listening")
 
     async def test_slow_agent_and_preconnected_caller(self):
         from agent.wema_greeting import QUESTION
         self.signal(b"ready")
         await self.start()
-        self.session.say.assert_called_once_with(QUESTION, allow_interruptions=False)
+        self.session.say.assert_not_called()
+        self.session._conversation_item_added.assert_called_once()
+        self.assertTrue(self.session._conversation_item_added.call_args.args[0].text_content.endswith(QUESTION))
+        self.assertEqual(self.bridge.ctx.room.local_participant.publish_data.call_args.args[0], b"listening")
 
     async def test_legacy_and_other_participant(self):
         from agent.wema_greeting import SCRIPT
@@ -194,3 +202,29 @@ class LocalOpeningTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         self.session.say.assert_not_called()
+
+    async def test_retry_records_only_once(self):
+        from agent.wema_greeting import SCRIPT
+        self.signal(b"ready")
+        await self.start()
+        self.signal(b"ready")
+        await asyncio.sleep(0)
+        self.assertEqual(self.bridge.ctx.room.local_participant.publish_data.await_count, 2)
+        self.session.current_agent.update_chat_ctx.assert_awaited_once()
+        self.assertEqual(self.session.current_agent.update_chat_ctx.call_args.args[0].items[-1].text_content, SCRIPT)
+        self.session._conversation_item_added.assert_called_once()
+        self.session.say.assert_not_called()
+
+    async def test_real_session_waits_for_reply(self):
+        from livekit.agents import Agent, AgentSession
+        from agent.wema_greeting import SCRIPT
+        self.session = AgentSession()
+        await self.session.start(agent=Agent(instructions="Test opening."))
+        try:
+            self.signal(b"ready")
+            await self.start()
+            for history in (self.session.history, self.session.current_agent.chat_ctx):
+                self.assertEqual([x.text_content for x in history.items if getattr(x, "role", "") == "assistant"], [SCRIPT])
+            self.assertIsNone(self.session.current_speech)
+        finally:
+            await self.session.aclose()

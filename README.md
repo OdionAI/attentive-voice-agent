@@ -562,5 +562,5 @@ SAW's dedicated demo reads masked purchase details and pages saved names.
 Similar names require separate clarification before transfer preparation.
 See [Wema call safeguards](deployment/wema/README.md#call-safeguards).
 
-The [SAW local introduction](deployment/wema/README.md#local-introduction)
+The [SAW full local greeting](deployment/wema/README.md#full-local-greeting)
 pairs an opt-in iOS app audio resource with the dedicated worker.

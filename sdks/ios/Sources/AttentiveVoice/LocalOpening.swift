@@ -7,16 +7,16 @@ final class LocalOpening: NSObject, AVAudioPlayerDelegate {
     private let player: AVAudioPlayer
     private var completed: Bool?
     private var deadline: ContinuousClock.Instant?
-    private var joined = false
+    private(set) var listening = false
 
     static func resource(agentID: String, bundle: Bundle = .main) -> URL? {
         guard agentID.range(of: #"^agt_[a-zA-Z0-9_-]{1,80}$"#, options: .regularExpression) != nil else { return nil }
-        return bundle.url(forResource: "AttentiveOpening-" + agentID, withExtension: "wav")
+        return bundle.url(forResource: "AttentiveGreeting-" + agentID, withExtension: "wav")
     }
 
     init?(url: URL) {
         guard let audio = try? AVAudioPlayer(contentsOf: url),
-              audio.duration > 0, audio.duration <= 4 else { return nil }
+              audio.duration > 0, audio.duration <= 6 else { return nil }
         player = audio
         super.init()
         player.delegate = self
@@ -47,14 +47,17 @@ final class LocalOpening: NSObject, AVAudioPlayerDelegate {
         if completed == nil { stop() }
     }
 
-    func markJoined() { joined = true }
+    func acknowledge() {
+        if completed == true { listening = true }
+    }
 
     var signal: String {
         if completed == false { return "failed" }
-        return completed == true && joined ? "ready" : "playing"
+        return completed == true ? "ready" : "playing"
     }
 
     func stop() {
+        listening = false
         completed = false
         player.stop()
     }
